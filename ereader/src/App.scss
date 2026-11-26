@@ -97,10 +97,13 @@ body,
 // ── Material-style buttons ─────────────────────────────────────────────────
 // default: tonal (secondary container, pill); .is-primary: filled
 
-.button {
+.app .button {
   // default button color = the color of the panel it sits on
   // (top bar and footer both use the surface container color)
-  background-color: var(--md-surface-container);
+  // rest: slightly lighter than the panel; hover: back to panel color.
+  // Scoped under .app to outrank Bulma's .button even when HMR re-orders
+  // the stylesheets.
+  background-color: color-mix(in srgb, white 6%, var(--md-surface-container));
   border-color: transparent;
   color: var(--md-on-surface);
   border-radius: 999px;
@@ -109,7 +112,7 @@ body,
   padding: 0.3rem 0.9rem;
 
   &:hover {
-    background-color: color-mix(in srgb, white 6%, var(--md-surface-container));
+    background-color: var(--md-surface-container);
     border-color: transparent;
     color: var(--md-on-surface);
   }
@@ -141,8 +144,8 @@ body,
   }
 }
 
-.button.is-primary,
-.button.is-info {
+.app .button.is-primary,
+.app .button.is-info {
   // flat: the state is shown by a stronger state layer and accent text
   background-color: color-mix(in srgb, var(--md-primary) 16%, transparent);
   color: var(--md-primary);
