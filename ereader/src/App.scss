@@ -1,29 +1,156 @@
+// ── Material Design 3 (Android) theme ──────────────────────────────────────
+// M3 baseline palette; Bulma 1.x is driven through its --bulma-* custom
+// properties, our components through --md-*.
+
+:root {
+  // Material You light
+  // Material design with neutral surfaces: the purple primary stays on
+  // interactive elements only, backgrounds carry no color cast
+  --md-bg: #fafafa;
+  --md-surface: #ffffff;
+  --md-surface-container: #f1f1f3;
+  --md-on-surface: #1c1c1e;
+  --md-on-surface-variant: #5f5f64;
+  --md-outline: #8a8a8f;
+  --md-outline-variant: #e1e1e4;
+  --md-primary: #6750a4;
+  --md-on-primary: #ffffff;
+  --md-primary-container: #eaddff;
+  --md-on-primary-container: #21005d;
+  --md-secondary-container: #e4e3e7;
+  --md-on-secondary-container: #1c1c1e;
+  --md-error: #b3261e;
+  --md-on-error: #ffffff;
+  --md-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
+
+  // Bulma overrides
+  --bulma-family-sans-serif: Roboto, "Noto Sans", "Segoe UI", Arial, sans-serif;
+  --bulma-primary: #6750a4;
+  --bulma-primary-invert: #ffffff;
+  --bulma-info: #00796b;
+  --bulma-info-invert: #ffffff;
+  --bulma-link: #6750a4;
+  --bulma-danger: #b3261e;
+  --bulma-danger-invert: #ffffff;
+  --bulma-scheme-main: var(--md-bg);
+  --bulma-scheme-main-bis: var(--md-surface);
+  --bulma-scheme-main-ter: var(--md-surface-container);
+  --bulma-scheme-invert: var(--md-on-surface);
+  --bulma-scheme-invert-bis: var(--md-surface);
+  --bulma-text: var(--md-on-surface);
+  --bulma-text-strong: var(--md-on-surface);
+  --bulma-border: var(--md-outline-variant);
+  --bulma-radius: 12px;
+  --bulma-radius-small: 8px;
+  --bulma-control-radius: 999px;
+  --bulma-control-radius-small: 999px;
+
+  font-family: Roboto, "Noto Sans", "Segoe UI", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--md-on-surface);
+  background-color: var(--md-bg);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    // Material You dark
+    --md-bg: #131316;
+    --md-surface: #1c1c1f;
+    --md-surface-container: #242428;
+    --md-on-surface: #e5e5e8;
+    --md-on-surface-variant: #b8b8bd;
+    --md-outline: #92929a;
+    --md-outline-variant: #3f3f45;
+    --md-primary: #d0bcff;
+    --md-on-primary: #381e72;
+    --md-primary-container: #4f378b;
+    --md-on-primary-container: #eaddff;
+    --md-secondary-container: #3c3c42;
+    --md-on-secondary-container: #e5e5e8;
+    --md-error: #f2b8b5;
+    --md-on-error: #601410;
+
+    --bulma-primary: #d0bcff;
+    --bulma-primary-invert: #381e72;
+    --bulma-link: #d0bcff;
+    --bulma-danger: #f2b8b5;
+    --bulma-danger-invert: #601410;
+  }
+}
+
 html,
 body,
 #root {
   height: 100%;
 }
 
-:root {
-  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 400;
-
-  color: #0f0f0f;
-  background-color: #f6f6f6;
-
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-}
-
 .app {
   display: flex;
   flex-direction: column;
   height: 100%;
+  background: var(--md-bg);
+}
+
+// ── Material-style buttons ─────────────────────────────────────────────────
+// default: tonal (secondary container, pill); .is-primary: filled
+
+.button {
+  // default button color = the color of the panel it sits on
+  // (top bar and footer both use the surface container color)
+  background-color: var(--md-surface-container);
+  border-color: transparent;
+  color: var(--md-on-surface);
+  border-radius: 999px;
+  box-shadow: none;
+  min-height: 2.25rem;
+  padding: 0.3rem 0.9rem;
+
+  &:hover {
+    background-color: color-mix(in srgb, white 6%, var(--md-surface-container));
+    border-color: transparent;
+    color: var(--md-on-surface);
+  }
+
+  &:active,
+  &.is-active {
+    background-color: color-mix(
+      in srgb,
+      white 12%,
+      var(--md-surface-container)
+    );
+    color: var(--md-on-surface);
+  }
+
+  svg {
+    display: block;
+    // as large as fits the 2.25rem button with its 0.3rem padding
+    width: 1.65rem;
+    height: 1.65rem;
+  }
+
+  &:focus:not(:active) {
+    border-color: transparent;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--md-primary) 40%, transparent);
+  }
+
+  &[disabled] {
+    opacity: 0.38;
+  }
+}
+
+.button.is-primary,
+.button.is-info {
+  // flat: the state is shown by a stronger state layer and accent text
+  background-color: color-mix(in srgb, var(--md-primary) 16%, transparent);
+  color: var(--md-primary);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-primary) 24%, transparent);
+    color: var(--md-primary);
+  }
 }
 
 // ── top bar ────────────────────────────────────────────────────────────────
@@ -31,15 +158,15 @@ body,
 .navbar.topbar {
   position: relative;
   flex: none;
-  background: #ffffff;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+  background: var(--md-surface-container);
+  border-bottom: 1px solid var(--md-outline-variant);
 
   .folder-path {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: graytext;
+    color: var(--md-on-surface-variant);
     max-width: 40vw;
   }
 
@@ -52,35 +179,13 @@ body,
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 600;
+    font-weight: 500;
     pointer-events: none;
     user-select: none;
   }
 
   .loading-note {
-    color: graytext;
-  }
-
-  .window-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-
-    .window-btn {
-      padding: 0.35rem 0.45rem;
-
-      svg {
-        display: block;
-        width: 1em;
-        height: 1em;
-      }
-    }
-
-    .window-btn-close:hover {
-      background: #e81123;
-      border-color: transparent;
-      color: #ffffff;
-    }
+    color: var(--md-on-surface-variant);
   }
 }
 
@@ -93,11 +198,26 @@ body,
 .folder-btn,
 .back-btn,
 .refresh-btn,
-.flow-btn {
+.flow-btn,
+.nav-btn {
+  // icon-only buttons: uniform square, matching the common button height
+  width: 2.25rem;
+  padding-left: 0;
+  padding-right: 0;
+  justify-content: center;
+}
+
+// the page-turn, mode-toggle and back buttons are the primary navigation
+// controls — make them larger
+.flow-btn,
+.back-btn,
+.reader-nav .nav-btn {
+  width: 2.75rem;
+  min-height: 2.75rem;
+
   svg {
-    display: block;
-    width: 1em;
-    height: 1em;
+    width: 2rem;
+    height: 2rem;
   }
 }
 
@@ -113,10 +233,18 @@ body,
 .file-panel {
   max-width: 60rem;
   margin: 0 auto;
+  background: var(--md-surface);
+  border-radius: 16px;
+  box-shadow: var(--md-elev-1);
+  overflow: hidden;
 }
 
 .file-row {
   cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+  }
 
   .file-icon {
     display: inline-flex;
@@ -138,7 +266,7 @@ body,
 
 .workspace-empty {
   padding: 2rem 1rem;
-  color: graytext;
+  color: var(--md-on-surface-variant);
   text-align: center;
 }
 
@@ -154,25 +282,43 @@ body,
   width: 300px;
   flex: none;
   overflow-y: auto;
-  border-right: 1px solid rgba(0, 0, 0, 0.1);
-  background: #fafafa;
+  border-right: 1px solid var(--md-outline-variant);
+  background: var(--md-bg);
   padding: 0.75rem 0;
+}
+
+.toc-item,
+.menu-list li a {
+  border-radius: 8px;
+
+  &:hover {
+    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+  }
 }
 
 .reader-container {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  background: #ffffff;
+  background: var(--md-surface);
   // the window engine compensates scrollTop itself; the browser's
   // scroll anchoring would double-adjust and desync the window
   overflow-anchor: none;
 }
 
+foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--md-surface);
+}
+
 // seamless scrolled mode: sections rendered inline, one flow of content
 .seamless-section {
   display: block;
-  max-width: 45rem;
+  // em, not rem: the column width scales with the text size (the section
+  // inherits the scaled font-size from the flow wrapper)
+  max-width: 45em;
   margin: 0 auto;
   padding: 0 1rem 2rem;
   font: inherit;
@@ -202,12 +348,12 @@ body,
   blockquote {
     margin: 1em 1.5em;
     padding-left: 0.8em;
-    border-left: 3px solid rgba(128, 128, 128, 0.4);
+    border-left: 3px solid var(--md-outline-variant);
   }
 
   hr {
     border: 0;
-    border-top: 1px solid rgba(128, 128, 128, 0.4);
+    border-top: 1px solid var(--md-outline-variant);
     margin: 1.5em 0;
   }
 
@@ -218,7 +364,7 @@ body,
 
   td,
   th {
-    border: 1px solid rgba(128, 128, 128, 0.4);
+    border: 1px solid var(--md-outline-variant);
     padding: 0.3em 0.5em;
   }
 
@@ -227,19 +373,12 @@ body,
   }
 
   a {
-    color: #646cff;
+    color: var(--md-primary);
   }
 
   &.loading {
     opacity: 0.35;
   }
-}
-
-foliate-view {
-  display: block;
-  width: 100%;
-  height: 100%;
-  background: #ffffff;
 }
 
 .reader-footer {
@@ -248,18 +387,13 @@ foliate-view {
   align-items: center;
   flex: none;
   position: relative;
-  background: #ffffff;
-  border-top: 1px solid rgba(0, 0, 0, 0.1);
+  background: var(--md-surface-container);
+  border-top: 1px solid var(--md-outline-variant);
   padding: 0.65rem 1rem;
 
   .reader-percent {
-    color: graytext;
+    color: var(--md-on-surface-variant);
     font-size: 0.85em;
-  }
-
-  .reader-debug {
-    color: darkorange;
-    font-size: 0.75em;
   }
 
   .reader-nav {
@@ -269,42 +403,5 @@ foliate-view {
     transform: translateY(-50%);
     display: flex;
     gap: 0.75rem;
-
-    .nav-btn {
-      padding: 0.35rem 1.4rem;
-    }
-  }
-}
-
-// ── dark mode ──────────────────────────────────────────────────────────────
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color: #f6f6f6;
-    background-color: #2f2f2f;
-  }
-
-  .navbar.topbar,
-  .reader-footer {
-    background: #1f1f1f;
-    border-color: rgba(255, 255, 255, 0.1);
-  }
-
-  .file-row:hover {
-    background: rgba(255, 255, 255, 0.07);
-  }
-
-  .toc-panel {
-    background: #262626;
-    border-color: rgba(255, 255, 255, 0.1);
-  }
-
-  foliate-view {
-    background: #2f2f2f;
-    color: #f6f6f6;
-  }
-
-  .reader-container {
-    background: #2f2f2f;
   }
 }

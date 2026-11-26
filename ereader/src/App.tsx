@@ -16,6 +16,8 @@ import {
   PiArrowClockwise,
   PiArrowCounterClockwise,
   PiBookOpenText,
+  PiCaretDoubleLeft,
+  PiCaretDoubleRight,
   PiCaretLeft,
   PiColumns,
   PiFile,
@@ -29,11 +31,14 @@ import {
 import "foliate-js/view.js";
 import {
   getFolder,
+  getReadingPosition,
   getTextScale,
   getTocOpen,
   saveFolder,
+  saveReadingPosition,
   saveTextScale,
   saveTocOpen,
+  type ReadingPosition,
 } from "./settings";
 import "./App.scss";
 
@@ -44,6 +49,7 @@ type FlowMode = "scrolled" | "paginated";
 
 interface LocationDetail {
   fraction?: number;
+  cfi?: string;
   tocItem?: { label: string } | null;
   chapter?: string;
   sectionIndex?: number;
@@ -202,6 +208,7 @@ function FileBrowser({
 
 interface BookReaderProps {
   session: { name: string; data: Uint8Array };
+  savedPosition: ReadingPosition | null;
   toc: FlatTocItem[];
   tocOpen: boolean;
   flowMode: FlowMode;
@@ -227,6 +234,7 @@ interface TocMapEntry {
 
 function BookReader({
   session,
+  savedPosition,
   toc,
   tocOpen,
   flowMode,
@@ -253,10 +261,11 @@ function BookReader({
   const textScaleRef = useRef(textScale);
   textScaleRef.current = textScale;
   const fractionRef = useRef(0);
+  const savedFractionRef = useRef(savedPosition?.fraction ?? 0);
+  savedFractionRef.current = savedPosition?.fraction ?? 0;
 
   const [book, setBook] = useState<FoliateBook>(null);
   const [engine, setEngine] = useState<"seamless" | "foliate" | null>(null);
-  const [navDebug, setNavDebug] = useState("");
 
   const fail = (message: string) => {
     onError(message);
@@ -325,11 +334,12 @@ function BookReader({
     if (engine !== "seamless" || !book) return;
     const container = containerRef.current!;
     container.replaceChildren();
-    // the whole book flow lives in this wrapper so the text scale (CSS
-    // zoom) applies to the content only, not the panels
+    // the whole book flow lives in this wrapper; the text scale is applied
+    // as font-size so the layout grows naturally and stays consistent with
+    // scrollTop at any scale (CSS zoom splits the coordinate spaces)
     const flow = document.createElement("div");
     flow.className = "book-flow";
-    flow.style.zoom = String(textScaleRef.current);
+    flow.style.fontSize = `${16 * textScaleRef.current}px`;
     flowRef.current = flow;
     container.append(flow);
     let cancelled = false;
@@ -364,8 +374,7 @@ function BookReader({
     const estimateHeight = (i: number) =>
       Math.max(160, Math.round(sizeOf(i) / 5));
 
-    // rect-based positions: visual pixels, consistent with scrollTop even
-    // when the flow content is scaled by CSS zoom (offsetTop is not)
+    // rect-based positions, consistent with scrollTop at any text scale
     const contentTop = (el: HTMLElement) => {
       const flow = flowRef.current;
       if (!flow) return 0;
@@ -586,7 +595,11 @@ function BookReader({
     container.addEventListener("click", onClick);
     disposers.push(() => container.removeEventListener("click", onClick));
 
-    // initial window and position restore (after an engine switch)
+    // initial window and position restore (after an engine switch or
+    // opening a book with a previously saved position)
+    if (fractionRef.current <= 0.001 && savedFractionRef.current > 0) {
+      fractionRef.current = savedFractionRef.current;
+    }
     {
       const f = fractionRef.current;
       let target = 0;
@@ -699,10 +712,18 @@ function BookReader({
           | (HTMLElement & { setStyles?: (css: string) => void })
           | null;
         renderer?.setStyles?.(textScaleCss(textScaleRef.current));
-        await view.init({ showTextStart: true });
+        const hasSessionFraction = fractionRef.current > 0.001;
+        const savedCfi = !hasSessionFraction ? savedPosition?.cfi : undefined;
+        if (savedCfi) {
+          await view.init({ lastLocation: savedCfi });
+        } else {
+          await view.init({ showTextStart: !hasSessionFraction });
+        }
         // restore the reading position after an engine switch
-        if (!cancelled && fractionRef.current > 0.001) {
+        if (!cancelled && hasSessionFraction) {
           await view.goToFraction(fractionRef.current);
+        } else if (!cancelled && savedPosition?.fraction) {
+          await view.goToFraction(savedPosition.fraction);
         }
       } catch (e) {
         if (!cancelled) fail(String(e));
@@ -732,7 +753,7 @@ function BookReader({
         ? (container.scrollTop + container.clientHeight * 0.3) /
           container.scrollHeight
         : 0;
-    flow.style.zoom = String(textScale);
+    flow.style.fontSize = `${16 * textScale}px`;
     container.scrollTop = Math.max(
       0,
       anchor * container.scrollHeight - container.clientHeight * 0.3,
@@ -797,18 +818,11 @@ function BookReader({
           const resolved = await bookRef.current.resolveHref(href);
           index = (resolved?.index as number | undefined) ?? null;
         }
-        if (index == null) {
-          setNavDebug("goTo: index не разрешён");
-          return;
-        }
-        setNavDebug(`goTo: idx=${index}`);
+        if (index == null) return;
         ensureWindowRef.current(index);
         const container = containerRef.current!;
         const wrapper = renderedRef.current.get(index);
-        if (!wrapper) {
-          setNavDebug(`goTo: idx=${index}, секции нет в окне!`);
-          return;
-        }
+        if (!wrapper) return;
         const containerRect = container.getBoundingClientRect();
         // the window is virtual: the target's offset within the flow is
         // zero-based, so its real top is the bottom of the rendered
@@ -830,22 +844,10 @@ function BookReader({
               container.scrollTop;
           }
         }
-        setNavDebug(
-          `goTo: idx=${index} top=${Math.round(top)} st=${Math.round(container.scrollTop)}`,
-        );
         // always instant: a smooth scroll fires scroll events mid-flight,
         // and every window rebuild on the way shifts the content under the
         // fixed scroll target, corrupting the landing position
         container.scrollTo({ top: Math.max(0, top) });
-        requestAnimationFrame(() => {
-          setNavDebug(
-            (prev) =>
-              `${prev} → приземлились st=${Math.round(container.scrollTop)} ` +
-              `в секции ${
-                renderedRef.current.has(index) ? index : "?"
-              }`,
-          );
-        });
       } catch (err) {
         console.error(err);
       }
@@ -956,7 +958,7 @@ function BookReader({
               title="Предыдущая страница"
               onClick={() => go(-1)}
             >
-              ←
+              <PiCaretDoubleLeft />
             </Button>
             <Button
               size="small"
@@ -964,14 +966,11 @@ function BookReader({
               title="Следующая страница"
               onClick={() => go(1)}
             >
-              →
+              <PiCaretDoubleRight />
             </Button>
           </div>
         )}
         <span className="reader-percent">{progress}%</span>
-        {import.meta.env.DEV && navDebug && (
-          <span className="reader-debug">{navDebug}</span>
-        )}
       </footer>
     </>
   );
@@ -993,6 +992,14 @@ function App() {
   const [progress, setProgress] = useState(0);
   const [flowMode, setFlowMode] = useState<FlowMode>("scrolled");
   const [textScale, setTextScale] = useState(1);
+  const [savedPosition, setSavedPosition] = useState<ReadingPosition | null>(
+    null,
+  );
+  const positionRef = useRef<ReadingPosition>({});
+  const positionKeyRef = useRef<string | null>(null);
+  const positionSaveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -1035,7 +1042,12 @@ function App() {
     setLoading(true);
     setError("");
     try {
-      const data = await readFile(joinPath(folder, name));
+      const key = joinPath(folder, name);
+      const position = await getReadingPosition(key);
+      positionRef.current = position ?? {};
+      positionKeyRef.current = key;
+      setSavedPosition(position ?? null);
+      const data = await readFile(key);
       setSession({ name, data });
     } catch (e) {
       setError(String(e));
@@ -1045,6 +1057,10 @@ function App() {
   }
 
   function closeBook() {
+    if (positionKeyRef.current) {
+      void saveReadingPosition(positionKeyRef.current, positionRef.current);
+    }
+    positionKeyRef.current = null;
     setSession(null);
     setToc([]);
     setProgress(0);
@@ -1097,6 +1113,7 @@ function App() {
       {session ? (
         <BookReader
           session={session}
+          savedPosition={savedPosition}
           toc={toc}
           tocOpen={tocOpen}
           flowMode={flowMode}
@@ -1119,7 +1136,19 @@ function App() {
           }}
           onRelocate={(detail) => {
             setProgress(Math.round((detail.fraction ?? 0) * 100));
-
+            positionRef.current = {
+              cfi: detail.cfi ?? positionRef.current.cfi,
+              fraction: detail.fraction ?? positionRef.current.fraction,
+            };
+            clearTimeout(positionSaveTimerRef.current);
+            positionSaveTimerRef.current = setTimeout(() => {
+              if (positionKeyRef.current) {
+                void saveReadingPosition(
+                  positionKeyRef.current,
+                  positionRef.current,
+                );
+              }
+            }, 1500);
           }}
           onError={(message) => setError(message)}
         />

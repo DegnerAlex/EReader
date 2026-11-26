@@ -26,3 +26,21 @@ export async function getTocOpen(): Promise<boolean | null> {
 export async function saveTocOpen(open: boolean): Promise<void> {
   await store.set("tocOpen", open);
 }
+
+export interface ReadingPosition {
+  cfi?: string;
+  fraction?: number;
+}
+
+export async function getReadingPosition(
+  key: string,
+): Promise<ReadingPosition | null> {
+  return (await store.get<ReadingPosition>(`reading:${key}`)) ?? null;
+}
+
+export async function saveReadingPosition(
+  key: string,
+  position: ReadingPosition,
+): Promise<void> {
+  await store.set(`reading:${key}`, position);
+}

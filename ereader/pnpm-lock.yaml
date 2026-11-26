@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  foliate-js@0.0.0: c669b6bd959475291ac6daed457ca4a1949a026f40a88f7f6396db19e323ae73
+
 importers:
 
   .:
@@ -25,7 +28,7 @@ importers:
         version: 2.5.1
       foliate-js:
         specifier: github:johnfactotum/foliate-js
-        version: https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1
+        version: https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1(patch_hash=c669b6bd959475291ac6daed457ca4a1949a026f40a88f7f6396db19e323ae73)
       preact:
         specifier: ^10.25.1
         version: 10.29.8
@@ -1544,7 +1547,7 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  foliate-js@https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1: {}
+  foliate-js@https://codeload.github.com/johnfactotum/foliate-js/tar.gz/78914aef4466eb960965702401634c2cb348e9b1(patch_hash=c669b6bd959475291ac6daed457ca4a1949a026f40a88f7f6396db19e323ae73): {}
 
   fsevents@2.3.3:
     optional: true

@@ -1,0 +1,10 @@
+diff --git a/pdf.js b/pdf.js
+index c998bf49ea5b62f74cd78ae0e991de373a7902f4..89885866074e025c77cbe8c21e354dca05e1e4b7 100644
+--- a/pdf.js
++++ b/pdf.js
+@@ -1,4 +1,4 @@
+-const pdfjsPath = path => new URL(`vendor/pdfjs/${path}`, import.meta.url).toString()
++const pdfjsPath = path => new URL(`/vendor/pdfjs/${path}`, window.location.href).toString()
+ 
+ import './vendor/pdfjs/pdf.mjs'
+ const pdfjsLib = globalThis.pdfjsLib
