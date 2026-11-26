@@ -99,9 +99,13 @@ const flattenToc = (items: TocItem[], depth = 0): FlatTocItem[] =>
 const joinPath = (dir: string, name: string) =>
   `${dir.replace(/\/$/, "")}/${name}`;
 
-// font-size scaling injected into the paginator's per-section styles
+// injected into the paginator's per-section styles: the same text scale
+// and the same font family as the seamless (scroll) mode, where the book
+// content inherits the app font (book styles are stripped there)
 const textScaleCss = (scale: number) =>
-  `html, body { font-size: ${+(16 * scale).toFixed(2)}px !important; }`;
+  `html, body { ` +
+  `font-family: Roboto, "Noto Sans", "Segoe UI", Arial, sans-serif !important; ` +
+  `font-size: ${+(16 * scale).toFixed(2)}px !important; }`;
 
 // ── screen 1: file browser ─────────────────────────────────────────────────
 

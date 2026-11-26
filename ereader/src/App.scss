@@ -129,9 +129,9 @@ body,
 
   svg {
     display: block;
-    // as large as fits the 2.25rem button with its 0.3rem padding
-    width: 1.65rem;
-    height: 1.65rem;
+    // unified glyph size for all buttons (chevrons, minus/plus, folder…)
+    width: 2rem;
+    height: 2rem;
   }
 
   &:focus:not(:active) {
@@ -210,18 +210,14 @@ body,
   justify-content: center;
 }
 
-// the page-turn, mode-toggle and back buttons are the primary navigation
-// controls — make them larger
+// primary navigation controls (folder, page-turn, mode toggle, back)
+// are larger, but every icon stays at the standard .button svg size
+.folder-btn,
 .flow-btn,
 .back-btn,
 .reader-nav .nav-btn {
   width: 2.75rem;
   min-height: 2.75rem;
-
-  svg {
-    width: 2rem;
-    height: 2rem;
-  }
 }
 
 // ── workspace ──────────────────────────────────────────────────────────────
