@@ -27,7 +27,14 @@ import {
   PiRows,
 } from "react-icons/pi";
 import "foliate-js/view.js";
-import { getFolder, getTextScale, saveFolder, saveTextScale } from "./settings";
+import {
+  getFolder,
+  getTextScale,
+  getTocOpen,
+  saveFolder,
+  saveTextScale,
+  saveTocOpen,
+} from "./settings";
 import "./App.scss";
 
 type TocItem = { label: string; href: string; subitems: TocItem[] | null };
@@ -85,6 +92,10 @@ const flattenToc = (items: TocItem[], depth = 0): FlatTocItem[] =>
 
 const joinPath = (dir: string, name: string) =>
   `${dir.replace(/\/$/, "")}/${name}`;
+
+// font-size scaling injected into the paginator's per-section styles
+const textScaleCss = (scale: number) =>
+  `html, body { font-size: ${+(16 * scale).toFixed(2)}px !important; }`;
 
 // ── screen 1: file browser ─────────────────────────────────────────────────
 
@@ -234,6 +245,7 @@ function BookReader({
   const bookRef = useRef<FoliateBook>(null);
   const renderedRef = useRef<Map<number, HTMLElement>>(new Map());
   const ensureWindowRef = useRef<(center: number) => void>(() => {});
+  const contentTopRef = useRef<(el: HTMLElement) => number>(() => 0);
   const goToRef = useRef<(href: string) => void>(() => {});
   const secIdMapRef = useRef<Map<string, number>>(new Map());
   const tocMapRef = useRef<TocMapEntry[]>([]);
@@ -244,6 +256,7 @@ function BookReader({
 
   const [book, setBook] = useState<FoliateBook>(null);
   const [engine, setEngine] = useState<"seamless" | "foliate" | null>(null);
+  const [navDebug, setNavDebug] = useState("");
 
   const fail = (message: string) => {
     onError(message);
@@ -351,6 +364,16 @@ function BookReader({
     const estimateHeight = (i: number) =>
       Math.max(160, Math.round(sizeOf(i) / 5));
 
+    // rect-based positions: visual pixels, consistent with scrollTop even
+    // when the flow content is scaled by CSS zoom (offsetTop is not)
+    const contentTop = (el: HTMLElement) => {
+      const flow = flowRef.current;
+      if (!flow) return 0;
+      return el.getBoundingClientRect().top - flow.getBoundingClientRect().top;
+    };
+    contentTopRef.current = contentTop;
+    ensureWindowRef.current = ensureWindow;
+
     let fillChain: Promise<void> = Promise.resolve();
 
     // place a sized placeholder immediately (so window shifts stay
@@ -422,7 +445,7 @@ function BookReader({
       });
       const oldHeight = el.offsetHeight;
       const wasAbove =
-        el.offsetTop + el.offsetHeight <= container.scrollTop + 1;
+        contentTop(el) + el.offsetHeight <= container.scrollTop + 1;
       const fragment = document.createDocumentFragment();
       fragment.append(...Array.from(doc.body.childNodes));
       el.replaceChildren(fragment);
@@ -443,34 +466,44 @@ function BookReader({
 
     function ensureWindow(center: number) {
       const clamped = Math.max(0, Math.min(center, sections.length - 1));
+      // remember the section covering the viewport top edge: after the
+      // window slides, put it back at the same position. This keeps the
+      // view stable during natural scrolling AND does not fight
+      // programmatic jumps (a compensation tied to removed sections would
+      // undo a jump, since everything behind it is "above the viewport")
+      const scrollTop = container.scrollTop;
+      let anchor: HTMLElement | null = null;
+      let anchorTop = 0;
+      for (const [, el] of rendered) {
+        const top = contentTop(el);
+        if (top <= scrollTop && top + el.offsetHeight > scrollTop) {
+          anchor = el;
+          anchorTop = top;
+          break;
+        }
+      }
       current = clamped;
       const want = new Set<number>();
+      // the target section as the window center: one section before it,
+      // two after (topUp() extends forward while scrolling)
       if (clamped - 1 >= 0) want.add(clamped - 1);
-      // the center plus up to three sections ahead: with only one section
-      // ahead the content can be shorter than the viewport, leaving the
-      // container with nothing to scroll
       for (
         let i = clamped;
-        i < sections.length && want.size < 5;
+        i < sections.length && want.size < 4;
         i++
       ) {
         want.add(i);
       }
-      // drop sections that fell out of the window; compensate the scroll
-      // offset only for sections entirely above the viewport — a partially
-      // visible one stays until the user scrolls past it
       for (const [i, el] of [...rendered]) {
         if (!want.has(i)) {
-          if (el.offsetTop + el.offsetHeight > container.scrollTop + 1) {
-            continue;
-          }
-          const height = el.offsetHeight;
           el.remove();
           rendered.delete(i);
-          container.scrollTop -= height;
         }
       }
       for (const i of want) ensureRendered(i);
+      if (anchor && anchor.isConnected) {
+        container.scrollTop += contentTop(anchor) - anchorTop;
+      }
     }
 
     // keep at least ~1.5 screens of content ahead of the viewport: needed
@@ -494,14 +527,15 @@ function BookReader({
 
     function sectionAt(mid: number): number {
       for (const [i, el] of rendered) {
-        if (mid >= el.offsetTop && mid < el.offsetTop + el.offsetHeight) {
+        const top = contentTop(el);
+        if (mid >= top && mid < top + el.offsetHeight) {
           return i;
         }
       }
       // mid is inside a not-yet-filled area: pick the nearest known section
       let best: number | null = null;
       for (const [i, el] of rendered) {
-        if (el.offsetTop <= mid) best = i;
+        if (contentTop(el) <= mid) best = i;
       }
       return best ?? current;
     }
@@ -514,7 +548,10 @@ function BookReader({
       const el = rendered.get(i);
       const within =
         el && el.offsetHeight > 0
-          ? Math.max(0, Math.min(1, (mid - el.offsetTop) / el.offsetHeight))
+          ? Math.max(
+              0,
+              Math.min(1, (mid - contentTop(el)) / el.offsetHeight),
+            )
           : 0;
       const fraction = (cum[i] + within * sizeOf(i)) / totalSize;
       fractionRef.current = fraction;
@@ -569,7 +606,7 @@ function BookReader({
         topUp();
         container.scrollTop = Math.max(
           0,
-          el.offsetTop + within * el.offsetHeight - container.clientHeight / 2,
+          contentTop(el) + within * el.offsetHeight - container.clientHeight / 2,
         );
         onScroll();
       });
@@ -658,6 +695,10 @@ function BookReader({
       try {
         await view.open(book);
         if (cancelled) return;
+        const renderer = view.renderer as
+          | (HTMLElement & { setStyles?: (css: string) => void })
+          | null;
+        renderer?.setStyles?.(textScaleCss(textScaleRef.current));
         await view.init({ showTextStart: true });
         // restore the reading position after an engine switch
         if (!cancelled && fractionRef.current > 0.001) {
@@ -696,6 +737,17 @@ function BookReader({
       0,
       anchor * container.scrollHeight - container.clientHeight * 0.3,
     );
+  }, [textScale, engine]);
+
+  // paginated mode: scale the book text via the paginator's style hook
+  // (it re-applies the styles to every loaded section automatically)
+  useEffect(() => {
+    if (engine !== "foliate") return;
+    const renderer = viewRef.current?.renderer as
+      | (HTMLElement & { setStyles?: (css: string) => void })
+      | null
+      | undefined;
+    renderer?.setStyles?.(textScaleCss(textScale));
   }, [textScale, engine]);
 
   // keyboard and footer navigation
@@ -745,27 +797,54 @@ function BookReader({
           const resolved = await bookRef.current.resolveHref(href);
           index = (resolved?.index as number | undefined) ?? null;
         }
-        if (index == null) return;
+        if (index == null) {
+          setNavDebug("goTo: index не разрешён");
+          return;
+        }
+        setNavDebug(`goTo: idx=${index}`);
         ensureWindowRef.current(index);
+        const container = containerRef.current!;
         const wrapper = renderedRef.current.get(index);
-        if (!wrapper) return;
-        let top = wrapper.offsetTop;
-        if (frag) {
-          const target = containerRef.current?.querySelector(
-            `[id="${CSS.escape(`s${index}-${frag}`)}"]`,
-          );
+        if (!wrapper) {
+          setNavDebug(`goTo: idx=${index}, секции нет в окне!`);
+          return;
+        }
+        const containerRect = container.getBoundingClientRect();
+        // the window is virtual: the target's offset within the flow is
+        // zero-based, so its real top is the bottom of the rendered
+        // predecessor (c-1 is always part of the window)
+        const prev = wrapper.previousElementSibling as HTMLElement | null;
+        let top =
+          prev !== null
+            ? contentTopRef.current(prev) + prev.offsetHeight
+            : 0;
+        if (frag != null) {
+          const fragStr = String(frag);
+          const target =
+            wrapper.querySelector(`[id="${CSS.escape(`s${index}-${fragStr}`)}"]`) ??
+            wrapper.querySelector(`[data-foliate-id="${CSS.escape(fragStr)}"]`);
           if (target) {
             top =
-              (target as HTMLElement).getBoundingClientRect().top +
-              containerRef.current!.scrollTop;
+              (target as HTMLElement).getBoundingClientRect().top -
+              containerRect.top +
+              container.scrollTop;
           }
         }
-        const container = containerRef.current!;
-        const distance = Math.abs(top - container.scrollTop);
-        container.scrollTo({
-          top: Math.max(0, top),
-          behavior:
-            distance < container.clientHeight * 2 ? "smooth" : "auto",
+        setNavDebug(
+          `goTo: idx=${index} top=${Math.round(top)} st=${Math.round(container.scrollTop)}`,
+        );
+        // always instant: a smooth scroll fires scroll events mid-flight,
+        // and every window rebuild on the way shifts the content under the
+        // fixed scroll target, corrupting the landing position
+        container.scrollTo({ top: Math.max(0, top) });
+        requestAnimationFrame(() => {
+          setNavDebug(
+            (prev) =>
+              `${prev} → приземлились st=${Math.round(container.scrollTop)} ` +
+              `в секции ${
+                renderedRef.current.has(index) ? index : "?"
+              }`,
+          );
         });
       } catch (err) {
         console.error(err);
@@ -807,34 +886,28 @@ function BookReader({
         </div>
         <Navbar.Menu>
           <Navbar.Container align="right">
-            {engine === "seamless" && (
-              <Navbar.Item renderAs="div">
-                <Button.Group size="small">
-                  <Button
-                    title="Уменьшить текст"
-                    onClick={() =>
-                      onTextScale(Math.max(0.5, textScale / 1.1))
-                    }
-                  >
-                    <PiMinus />
-                  </Button>
-                  <Button
-                    title="Сбросить размер текста"
-                    onClick={() => onTextScale(1)}
-                  >
-                    <PiArrowCounterClockwise />
-                  </Button>
-                  <Button
-                    title="Увеличить текст"
-                    onClick={() =>
-                      onTextScale(Math.min(3, textScale * 1.1))
-                    }
-                  >
-                    <PiPlus />
-                  </Button>
-                </Button.Group>
-              </Navbar.Item>
-            )}
+            <Navbar.Item renderAs="div">
+              <Button.Group size="small">
+                <Button
+                  title="Уменьшить текст"
+                  onClick={() => onTextScale(Math.max(0.5, textScale / 1.1))}
+                >
+                  <PiMinus />
+                </Button>
+                <Button
+                  title="Сбросить размер текста"
+                  onClick={() => onTextScale(1)}
+                >
+                  <PiArrowCounterClockwise />
+                </Button>
+                <Button
+                  title="Увеличить текст"
+                  onClick={() => onTextScale(Math.min(3, textScale * 1.1))}
+                >
+                  <PiPlus />
+                </Button>
+              </Button.Group>
+            </Navbar.Item>
             <Navbar.Item renderAs="div">
               <Button
                 size="small"
@@ -896,6 +969,9 @@ function BookReader({
           </div>
         )}
         <span className="reader-percent">{progress}%</span>
+        {import.meta.env.DEV && navDebug && (
+          <span className="reader-debug">{navDebug}</span>
+        )}
       </footer>
     </>
   );
@@ -971,7 +1047,6 @@ function App() {
   function closeBook() {
     setSession(null);
     setToc([]);
-    setTocOpen(false);
     setProgress(0);
   }
 
@@ -982,6 +1057,9 @@ function App() {
     });
     void getTextScale().then((scale) => {
       if (scale && scale >= 0.5 && scale <= 3) setTextScale(scale);
+    });
+    void getTocOpen().then((open) => {
+      if (open != null) setTocOpen(open);
     });
   }, []);
 
@@ -1024,7 +1102,10 @@ function App() {
           flowMode={flowMode}
           textScale={textScale}
           progress={progress}
-          onToggleToc={() => setTocOpen(!tocOpen)}
+          onToggleToc={() => {
+            setTocOpen(!tocOpen);
+            void saveTocOpen(!tocOpen);
+          }}
           onToggleFlow={() =>
             setFlowMode(flowMode === "scrolled" ? "paginated" : "scrolled")
           }

@@ -18,3 +18,11 @@ export async function getTextScale(): Promise<number | null> {
 export async function saveTextScale(scale: number): Promise<void> {
   await store.set("textScale", scale);
 }
+
+export async function getTocOpen(): Promise<boolean | null> {
+  return (await store.get<boolean>("tocOpen")) ?? null;
+}
+
+export async function saveTocOpen(open: boolean): Promise<void> {
+  await store.set("tocOpen", open);
+}
