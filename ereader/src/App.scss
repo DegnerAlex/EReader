@@ -1,0 +1,305 @@
+html,
+body,
+#root {
+  height: 100%;
+}
+
+:root {
+  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+
+  color: #0f0f0f;
+  background-color: #f6f6f6;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-text-size-adjust: 100%;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+// ── top bar ────────────────────────────────────────────────────────────────
+
+.navbar.topbar {
+  position: relative;
+  flex: none;
+  background: #ffffff;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+
+  .folder-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: graytext;
+    max-width: 40vw;
+  }
+
+  .book-title {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    max-width: min(36vw, 28rem);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .loading-note {
+    color: graytext;
+  }
+
+  .window-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+
+    .window-btn {
+      padding: 0.35rem 0.45rem;
+
+      svg {
+        display: block;
+        width: 1em;
+        height: 1em;
+      }
+    }
+
+    .window-btn-close:hover {
+      background: #e81123;
+      border-color: transparent;
+      color: #ffffff;
+    }
+  }
+}
+
+.app-error {
+  margin: 0 !important;
+  border-radius: 0;
+  flex: none;
+}
+
+.folder-btn,
+.back-btn,
+.refresh-btn,
+.flow-btn {
+  svg {
+    display: block;
+    width: 1em;
+    height: 1em;
+  }
+}
+
+// ── workspace ──────────────────────────────────────────────────────────────
+
+.workspace {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+.file-panel {
+  max-width: 60rem;
+  margin: 0 auto;
+}
+
+.file-row {
+  cursor: pointer;
+
+  .file-icon {
+    display: inline-flex;
+    align-items: center;
+
+    svg {
+      display: block;
+      width: 1.2em;
+      height: 1.2em;
+    }
+  }
+
+  .file-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.workspace-empty {
+  padding: 2rem 1rem;
+  color: graytext;
+  text-align: center;
+}
+
+// ── reader ─────────────────────────────────────────────────────────────────
+
+.reader {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.toc-panel {
+  width: 300px;
+  flex: none;
+  overflow-y: auto;
+  border-right: 1px solid rgba(0, 0, 0, 0.1);
+  background: #fafafa;
+  padding: 0.75rem 0;
+}
+
+.reader-container {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: #ffffff;
+  // the window engine compensates scrollTop itself; the browser's
+  // scroll anchoring would double-adjust and desync the window
+  overflow-anchor: none;
+}
+
+// seamless scrolled mode: sections rendered inline, one flow of content
+.seamless-section {
+  display: block;
+  max-width: 45rem;
+  margin: 0 auto;
+  padding: 0 1rem 2rem;
+  font: inherit;
+  color: inherit;
+  line-height: 1.6;
+
+  img,
+  svg {
+    max-width: 100%;
+    height: auto;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    margin: 1.2em 0 0.5em;
+    line-height: 1.25;
+  }
+
+  p {
+    margin: 0 0 0.8em;
+  }
+
+  blockquote {
+    margin: 1em 1.5em;
+    padding-left: 0.8em;
+    border-left: 3px solid rgba(128, 128, 128, 0.4);
+  }
+
+  hr {
+    border: 0;
+    border-top: 1px solid rgba(128, 128, 128, 0.4);
+    margin: 1.5em 0;
+  }
+
+  table {
+    border-collapse: collapse;
+    margin: 1em 0;
+  }
+
+  td,
+  th {
+    border: 1px solid rgba(128, 128, 128, 0.4);
+    padding: 0.3em 0.5em;
+  }
+
+  pre {
+    white-space: pre-wrap;
+  }
+
+  a {
+    color: #646cff;
+  }
+
+  &.loading {
+    opacity: 0.35;
+  }
+}
+
+foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+}
+
+.reader-footer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  position: relative;
+  background: #ffffff;
+  border-top: 1px solid rgba(0, 0, 0, 0.1);
+  padding: 0.65rem 1rem;
+
+  .reader-percent {
+    color: graytext;
+    font-size: 0.85em;
+  }
+
+  .reader-nav {
+    position: absolute;
+    right: 1rem;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    gap: 0.75rem;
+
+    .nav-btn {
+      padding: 0.35rem 1.4rem;
+    }
+  }
+}
+
+// ── dark mode ──────────────────────────────────────────────────────────────
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #f6f6f6;
+    background-color: #2f2f2f;
+  }
+
+  .navbar.topbar,
+  .reader-footer {
+    background: #1f1f1f;
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+
+  .file-row:hover {
+    background: rgba(255, 255, 255, 0.07);
+  }
+
+  .toc-panel {
+    background: #262626;
+    border-color: rgba(255, 255, 255, 0.1);
+  }
+
+  foliate-view {
+    background: #2f2f2f;
+    color: #f6f6f6;
+  }
+
+  .reader-container {
+    background: #2f2f2f;
+  }
+}

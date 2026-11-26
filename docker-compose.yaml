@@ -1,0 +1,85 @@
+# Copyright 2026 Alex Degner (alex@ergofox.me)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+services:
+  frontend:
+    working_dir: /srv/
+    restart: "no"
+    build:
+      context: ./
+      dockerfile: docker/frontend/Dockerfile
+      args:
+        UID: ${UID:-1000}
+        GID: ${GID:-1000}
+        USER: ${USER:-developer}
+    volumes:
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+      - ./ereader:/srv:cached
+    ports:
+      - "1422:1422"
+    command: sh -c "npm run dev -- --port 1422 --strictPort"
+    network_mode: host
+
+  ereader:
+    restart: "no"
+    build:
+      context: ./
+      dockerfile: docker/ereader/Dockerfile
+    environment:
+      - XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}
+      - WAYLAND_DISPLAY=${WAYLAND_DISPLAY}
+      # WebKitGTK does not receive file drops on native Wayland; run the
+      # webview under XWayland so drag & drop works.
+      - GDK_BACKEND=x11
+      - DISPLAY=${DISPLAY:-:1}
+      - XAUTHORITY=/root/.Xauthority
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      # linuxdeploy (AppImage bundler) is itself an AppImage and cannot mount
+      # squashfs inside the container without FUSE.
+      - APPIMAGE_EXTRACT_AND_RUN=1
+#    deploy:
+#      resources:
+#        reservations:
+#          devices:
+#            - driver: nvidia
+#              count: all
+#              capabilities: [ gpu ]
+    volumes:
+      - /etc/timezone:/etc/timezone:ro
+      - /etc/localtime:/etc/localtime:ro
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:ro
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - ${XAUTHORITY:-/run/user/1000/.Xauthority}:/root/.Xauthority:ro
+      - ./ereader:/srv:cached
+      - ~/.local/share/:/root/.local/share/
+      - /home/sensey/Books/:/srv/Books/
+      # Persistent cargo registry: gen/android references crates by absolute
+      # registry paths, which must survive across `docker compose run` sessions.
+      - cargo-registry:/root/.cargo/registry
+    devices:
+      - /dev/fuse:/dev/fuse
+
+    working_dir: /srv
+    command: cargo tauri dev
+    network_mode: host
+    stdin_open: true
+    tty: true
+    depends_on:
+      - frontend
+
+# Persisted cargo registry shared by exergame containers
+volumes:
+  cargo-registry:
