@@ -1,3 +1,17 @@
+// Copyright 2026 Alex Degner (alex@ergofox.me)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { LazyStore } from "@tauri-apps/plugin-store";
 
 // Persistent settings, stored in the app data directory.
@@ -43,4 +57,12 @@ export async function saveReadingPosition(
   position: ReadingPosition,
 ): Promise<void> {
   await store.set(`reading:${key}`, position);
+}
+
+export async function getLineHeight(): Promise<number | null> {
+  return (await store.get<number>("lineHeight")) ?? null;
+}
+
+export async function saveLineHeight(value: number): Promise<void> {
+  await store.set("lineHeight", value);
 }
