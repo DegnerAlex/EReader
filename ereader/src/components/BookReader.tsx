@@ -23,6 +23,7 @@ import {
   FaAnglesLeft,
   FaAnglesRight,
   FaChevronLeft,
+  FaGear,
 } from "react-icons/fa6";
 // registers the <foliate-view> custom element
 import "foliate-js/view.js";
@@ -57,11 +58,13 @@ interface BookReaderProps {
   savedPosition: ReadingPosition | null;
   toc: FlatTocItem[];
   tocOpen: boolean;
+  controlsOpen: boolean;
   flowMode: FlowMode;
   textScale: number;
   lineHeight: number;
   progress: number;
   onToggleToc: () => void;
+  onToggleControls: () => void;
   onToggleFlow: () => void;
   onClose: () => void;
   onTextScale: (scale: number) => void;
@@ -457,6 +460,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     disposers.push(() => container.removeEventListener("scroll", onScroll));
 
     const onClick = (e: MouseEvent) => {
+      this.contentClickListener();
       const link = (e.target as Element).closest("a");
       if (!link) return;
       e.preventDefault();
@@ -582,8 +586,10 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       const win =
         (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
       docWindow?.removeEventListener("wheel", onWheel);
+      docWindow?.removeEventListener("click", this.contentClickListener);
       docWindow = win;
       win?.addEventListener("wheel", onWheel, { passive: false });
+      win?.addEventListener("click", this.contentClickListener);
     };
     // the view re-dispatches the renderer's `load` with {doc, index} and is
     // available before `open()` finishes (the renderer itself is not)
@@ -641,6 +647,10 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
   private onKey = (e: KeyboardEvent) => {
     if (e.key === "ArrowLeft") this.go(-1);
     else if (e.key === "ArrowRight") this.go(1);
+  };
+
+  private contentClickListener = () => {
+    if (this.props.controlsOpen) this.props.onToggleControls();
   };
 
   // TOC navigation, engine-aware
@@ -713,11 +723,13 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       session,
       toc,
       tocOpen,
+      controlsOpen,
       flowMode,
       textScale,
       lineHeight,
       progress,
       onToggleToc,
+      onToggleControls,
       onToggleFlow,
       onClose,
       onTextScale,
@@ -754,18 +766,35 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           <div className="book-title" title={session.name}>
             {session.name}
           </div>
+          <Navbar.Menu>
+            <Navbar.Container align="right">
+              <Navbar.Item renderAs="div">
+                <Button
+                  size="small"
+                  color={controlsOpen ? "primary" : undefined}
+                  className="gear-btn"
+                  title={controlsOpen ? "Hide settings" : "Show settings"}
+                  onClick={onToggleControls}
+                >
+                  <FaGear />
+                </Button>
+              </Navbar.Item>
+            </Navbar.Container>
+          </Navbar.Menu>
         </Navbar>
 
-        <div className="topbar-row2">
-          <ReaderControls
-            flowMode={flowMode}
-            textScale={textScale}
-            lineHeight={lineHeight}
-            onTextScale={onTextScale}
-            onLineHeight={onLineHeight}
-            onToggleFlow={onToggleFlow}
-          />
-        </div>
+        {controlsOpen && (
+          <div className="topbar-row2">
+            <ReaderControls
+              flowMode={flowMode}
+              textScale={textScale}
+              lineHeight={lineHeight}
+              onTextScale={onTextScale}
+              onLineHeight={onLineHeight}
+              onToggleFlow={onToggleFlow}
+            />
+          </div>
+        )}
 
         <div className="reader">
           {tocOpen && (

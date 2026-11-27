@@ -44,6 +44,7 @@ interface AppState {
   session: { name: string; data: Uint8Array } | null;
   toc: FlatTocItem[];
   tocOpen: boolean;
+  controlsOpen: boolean;
   progress: number;
   flowMode: FlowMode;
   textScale: number;
@@ -60,6 +61,7 @@ class App extends Component<Record<string, never>, AppState> {
     session: null,
     toc: [],
     tocOpen: false,
+    controlsOpen: false,
     progress: 0,
     flowMode: "scrolled",
     textScale: 1,
@@ -209,6 +211,7 @@ class App extends Component<Record<string, never>, AppState> {
       loading,
       toc,
       tocOpen,
+      controlsOpen,
       flowMode,
       textScale,
       lineHeight,
@@ -230,6 +233,7 @@ class App extends Component<Record<string, never>, AppState> {
             savedPosition={savedPosition}
             toc={toc}
             tocOpen={tocOpen}
+            controlsOpen={controlsOpen}
             flowMode={flowMode}
             textScale={textScale}
             lineHeight={lineHeight}
@@ -239,6 +243,9 @@ class App extends Component<Record<string, never>, AppState> {
               this.setState({ tocOpen: next });
               void saveTocOpen(next);
             }}
+            onToggleControls={() =>
+              this.setState({ controlsOpen: !controlsOpen })
+            }
             onToggleFlow={() =>
               this.setState({
                 flowMode: flowMode === "scrolled" ? "paginated" : "scrolled",
