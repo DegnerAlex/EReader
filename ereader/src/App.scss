@@ -112,10 +112,16 @@ body {
 }
 
 .app {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
   background: var(--md-bg);
+}
+
+.navbar.topbar,
+.topbar-row2 {
+  z-index: 20;
 }
 
 // ── Material-style buttons ─────────────────────────────────────────────────
@@ -217,6 +223,15 @@ body {
 
   .loading-note {
     color: var(--md-on-surface-variant);
+  }
+
+  // the settings gear sits outside the collapsible navbar menu so it is
+  // visible at any viewport width
+  .gear-slot {
+    position: absolute;
+    right: 1rem;
+    top: 50%;
+    transform: translateY(-50%);
   }
 }
 
@@ -333,9 +348,18 @@ body {
   min-height: 0;
 }
 
+// fixed-layout books (PDF/CBZ): the page centers in the whole window —
+// the bars float above the top strip of the reader
+.reader.fixed-full {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
 .toc-panel {
   width: 300px;
   flex: none;
+  align-self: stretch;
   overflow-y: auto;
   border-right: 1px solid var(--md-outline-variant);
   background: var(--md-bg);
@@ -439,25 +463,56 @@ foliate-view {
 
 .reader-footer {
   display: flex;
-  justify-content: center;
   align-items: center;
   flex: none;
   position: relative;
   background: var(--md-surface-container);
   border-top: 1px solid var(--md-outline-variant);
-  padding: 0.65rem 1rem;
+  padding: 1rem;
 
-  .reader-percent {
-    color: var(--md-on-surface-variant);
-    font-size: 0.85em;
-  }
-
-  .reader-nav {
-    position: absolute;
-    right: 1rem;
-    top: 50%;
-    transform: translateY(-50%);
+  .progress-wrap {
+    position: relative;
+    flex: 1;
     display: flex;
-    gap: 0.75rem;
+    align-items: center;
+
+    .reader-progress {
+      width: 100%;
+      height: 0.25rem;
+      margin: 0;
+
+      // unfilled track: a gray slightly darker than the footer panel
+      &::-webkit-progress-bar {
+        background: color-mix(
+          in srgb,
+          var(--md-on-surface) 14%,
+          var(--md-surface-container)
+        );
+      }
+
+      // filled part: the app accent color
+      &::-webkit-progress-value {
+        background: var(--md-primary);
+      }
+
+      &::-moz-progress-bar {
+        background: var(--md-primary);
+      }
+    }
+
+    // the percentage chip sits on top of the bar, centered
+    .reader-percent {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      background: var(--md-surface);
+      color: var(--md-on-surface);
+      font-size: 0.8em;
+      line-height: 1.4;
+      padding: 0 0.4rem;
+      border-radius: 4px;
+    }
   }
+
 }

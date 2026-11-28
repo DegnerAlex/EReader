@@ -1,5 +1,5 @@
 diff --git a/pdf.js b/pdf.js
-index c998bf49ea5b62f74cd78ae0e991de373a7902f4..89885866074e025c77cbe8c21e354dca05e1e4b7 100644
+index c998bf49ea5b62f74cd78ae0e991de373a7902f4..18c5076ffed35e78d11741a8d04ae10d1492614a 100644
 --- a/pdf.js
 +++ b/pdf.js
 @@ -1,4 +1,4 @@
@@ -8,3 +8,12 @@ index c998bf49ea5b62f74cd78ae0e991de373a7902f4..89885866074e025c77cbe8c21e354dca
  
  import './vendor/pdfjs/pdf.mjs'
  const pdfjsLib = globalThis.pdfjsLib
+@@ -126,7 +126,7 @@ export const makePDF = async file => {
+         isEvalSupported: false,
+     }).promise
+ 
+-    const book = { rendition: { layout: 'pre-paginated' } }
++    const book = { rendition: { layout: 'pre-paginated', spread: 'none' } }
+ 
+     const { metadata, info } = await pdf.getMetadata() ?? {}
+     // TODO: for better results, parse `metadata.getRaw()`

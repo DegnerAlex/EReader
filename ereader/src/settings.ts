@@ -49,7 +49,12 @@ export interface ReadingPosition {
 export async function getReadingPosition(
   key: string,
 ): Promise<ReadingPosition | null> {
-  return (await store.get<ReadingPosition>(`reading:${key}`)) ?? null;
+  try {
+    return (await store.get<ReadingPosition>(`reading:${key}`)) ?? null;
+  } catch (e) {
+    console.error("[settings] store.get failed:", (e as Error)?.stack ?? e);
+    throw e;
+  }
 }
 
 export async function saveReadingPosition(

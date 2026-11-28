@@ -18,12 +18,12 @@ import {
   Button,
   Menu,
   Navbar,
+  Progress,
 } from "react-bulma-components";
 import {
-  FaAnglesLeft,
-  FaAnglesRight,
   FaChevronLeft,
   FaGear,
+  FaListUl,
 } from "react-icons/fa6";
 // registers the <foliate-view> custom element
 import "foliate-js/view.js";
@@ -77,10 +77,11 @@ interface BookReaderProps {
 interface BookReaderState {
   book: FoliateBook;
   engine: "seamless" | "foliate" | null;
+  fixedLayout: boolean;
 }
 
 export class BookReader extends Component<BookReaderProps, BookReaderState> {
-  state: BookReaderState = { book: null, engine: null };
+  state: BookReaderState = { book: null, engine: null, fixedLayout: false };
 
   private _disposed = false;
   private _teardown: (() => void) | null = null;
@@ -148,10 +149,13 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         );
         if (this._disposed) return;
         this.bookObj = parsed;
-        this.setState({ book: parsed });
+        const isMobiLike = !!parsed.mobi;
+        const fixedLayout =
+          parsed.rendition?.layout === "pre-paginated" && !isMobiLike;
+        this.setState({ book: parsed, fixedLayout });
         this.props.onLoaded(flattenToc((parsed.toc ?? []) as TocItem[]));
       } catch (e) {
-        if (!this._disposed) this.fail(String(e));
+        if (!this._disposed) this.fail("parseBook: " + String((e as Error)?.stack ?? e));
       }
     })();
   }
@@ -620,7 +624,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           await view.goToFraction(this.props.savedPosition.fraction);
         }
       } catch (e) {
-        if (!this._disposed) this.fail(String(e));
+        if (!this._disposed) this.fail("setupFoliate: " + String((e as Error)?.stack ?? e));
       }
     })();
 
@@ -735,7 +739,6 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       onTextScale,
       onLineHeight,
     } = this.props;
-    const { engine } = this.state;
     return (
       <>
         <Navbar className="topbar topbar-plain">
@@ -759,28 +762,24 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                 onClick={onToggleToc}
                 disabled={!toc.length}
               >
-                Contents
+                <FaListUl />
               </Button>
             </Navbar.Item>
           </Navbar.Brand>
           <div className="book-title" title={session.name}>
             {session.name}
           </div>
-          <Navbar.Menu>
-            <Navbar.Container align="right">
-              <Navbar.Item renderAs="div">
-                <Button
-                  size="small"
-                  color={controlsOpen ? "primary" : undefined}
-                  className="gear-btn"
-                  title={controlsOpen ? "Hide settings" : "Show settings"}
-                  onClick={onToggleControls}
-                >
-                  <FaGear />
-                </Button>
-              </Navbar.Item>
-            </Navbar.Container>
-          </Navbar.Menu>
+          <Navbar.Item renderAs="div" className="gear-slot">
+            <Button
+              size="small"
+              color={controlsOpen ? "primary" : undefined}
+              className="gear-btn"
+              title={controlsOpen ? "Hide settings" : "Show settings"}
+              onClick={onToggleControls}
+            >
+              <FaGear />
+            </Button>
+          </Navbar.Item>
         </Navbar>
 
         {controlsOpen && (
@@ -796,7 +795,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           </div>
         )}
 
-        <div className="reader">
+        <div className={"reader" + (this.state.fixedLayout ? " fixed-full" : "")}>
           {tocOpen && (
             <aside className="toc-panel">
               <Menu>
@@ -817,29 +816,19 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           <div className="reader-container" ref={this.containerRef} />
         </div>
 
-        <footer className="reader-footer">
-          {engine === "foliate" && (
-            <div className="reader-nav">
-              <Button
-                size="small"
-                className="nav-btn"
-                title="Previous page"
-                onClick={() => this.go(-1)}
-              >
-                <FaAnglesLeft />
-              </Button>
-              <Button
-                size="small"
-                className="nav-btn"
-                title="Next page"
-                onClick={() => this.go(1)}
-              >
-                <FaAnglesRight />
-              </Button>
-            </div>
-          )}
-          <span className="reader-percent">{progress}%</span>
-        </footer>
+        {!this.state.fixedLayout && (
+          <footer className="reader-footer">
+          <div className="progress-wrap">
+            <Progress
+              className="reader-progress"
+              color="primary"
+              max={100}
+              value={progress}
+            />
+            <span className="reader-percent">{progress}%</span>
+          </div>
+          </footer>
+        )}
       </>
     );
   }

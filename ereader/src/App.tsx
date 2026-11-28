@@ -161,14 +161,25 @@ class App extends Component<Record<string, never>, AppState> {
     this.setState({ loading: true, error: "" });
     try {
       const key = joinPath(folder, name);
-      const position = await getReadingPosition(key);
+      let position: ReadingPosition | null;
+      try {
+        position = await getReadingPosition(key);
+      } catch (err) {
+        throw new Error("getReadingPosition: " + String(err));
+      }
       this.position = position ?? {};
       this.positionKey = key;
       this.setState({ savedPosition: position ?? null });
-      const data = await readFile(key);
+      let data: Uint8Array;
+      try {
+        data = await readFile(key);
+        console.log("[openEntry] data:", (data as any).constructor?.name, (data as any).length, Array.from((data as any).slice(0, 8)));
+      } catch (err) {
+        throw new Error("readFile: " + String(err));
+      }
       this.setState({ session: { name, data } });
     } catch (e) {
-      this.setState({ error: String(e) });
+      this.setState({ error: "openEntry: " + String((e as Error)?.stack ?? e) });
     } finally {
       this.setState({ loading: false });
     }
