@@ -15,7 +15,6 @@
 import {
   FaBookOpen,
   FaFile,
-  FaFilePdf,
   FaFolder,
   FaImage,
 } from "react-icons/fa6";
@@ -32,7 +31,6 @@ export const EBOOK_EXTENSIONS = [
   "fb2",
   "fbz",
   "cbz",
-  "pdf",
 ];
 
 export const extension = (name: string) =>
@@ -43,8 +41,6 @@ export const isEbook = (name: string) => EBOOK_EXTENSIONS.includes(extension(nam
 export const iconFor = (name: string, isDirectory?: boolean) => {
   if (isDirectory) return <FaFolder />;
   switch (extension(name)) {
-    case "pdf":
-      return <FaFilePdf />;
     case "cbz":
       return <FaImage />;
     case "epub":

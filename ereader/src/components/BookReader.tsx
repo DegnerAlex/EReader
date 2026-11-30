@@ -199,10 +199,20 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     this._teardown = null;
   }
 
+  // presets may reference theme tokens (var(--md-*)); CSS variables do not
+  // cross into the paginator's iframes, so resolve them to concrete colors
+  private resolveBackground(background: string): string {
+    const match = background.match(/^var\((--[\w-]+)\)$/);
+    if (!match) return background;
+    return getComputedStyle(document.documentElement)
+      .getPropertyValue(match[1])
+      .trim();
+  }
+
   private applyTypography() {
     const scale = this.props.textScale;
     const lineHeight = this.props.lineHeight;
-    const background = this.props.readingBackground;
+    const background = this.resolveBackground(this.props.readingBackground);
     if (this.state.engine === "seamless") {
       const flow = this.flow;
       const container = this.containerRef.current;

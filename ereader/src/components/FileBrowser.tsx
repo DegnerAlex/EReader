@@ -97,7 +97,7 @@ export class FileBrowser extends Component<FileBrowserProps> {
                 <p className="has-text-centered">
                   Select a book folder using the top bar.
                   <br />
-                  Supported formats: EPUB, MOBI, AZW3, FB2, CBZ and PDF.
+                  Supported formats: EPUB, MOBI, AZW3, FB2, CBZ.
                 </p>
               </Container>
             </Section>

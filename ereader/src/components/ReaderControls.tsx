@@ -24,8 +24,10 @@ export interface ReaderControlsProps {
 // background presets: white (default), gray paper, yellowed paper
 const READING_BACKGROUNDS = [
   { name: "White background", value: "#ffffff" },
+  // follows the top bar color in both color schemes
+  { name: "Panel color", value: "var(--md-surface-container)" },
   { name: "Gray paper", value: "#e0e0dd" },
-  { name: "Yellowed paper", value: "#e6d8a8" },
+  { name: "Yellowed paper", value: "#eae0c0" },
 ];
 
 // presentation-only control strip: background presets, text size group,
