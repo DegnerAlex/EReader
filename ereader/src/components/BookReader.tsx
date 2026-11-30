@@ -31,6 +31,7 @@ import type { FlatTocItem, TocItem } from "./books";
 import { flattenToc, textScaleCss } from "./books";
 import type { ReadingPosition } from "../settings";
 import { ReaderControls } from "./ReaderControls";
+import "./BookReader.scss";
 
 // ── screen 2: book reader ──────────────────────────────────────────────────
 
@@ -62,6 +63,7 @@ interface BookReaderProps {
   flowMode: FlowMode;
   textScale: number;
   lineHeight: number;
+  readingBackground: string;
   progress: number;
   onToggleToc: () => void;
   onToggleControls: () => void;
@@ -69,6 +71,7 @@ interface BookReaderProps {
   onClose: () => void;
   onTextScale: (scale: number) => void;
   onLineHeight: (value: number) => void;
+  onReadingBackground: (value: string) => void;
   onLoaded: (toc: FlatTocItem[]) => void;
   onRelocate: (detail: LocationDetail) => void;
   onError: (message: string) => void;
@@ -133,7 +136,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
 
     if (
       this.props.textScale !== prevProps.textScale ||
-      this.props.lineHeight !== prevProps.lineHeight
+      this.props.lineHeight !== prevProps.lineHeight ||
+      this.props.readingBackground !== prevProps.readingBackground
     ) {
       this.applyTypography();
     }
@@ -198,6 +202,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
   private applyTypography() {
     const scale = this.props.textScale;
     const lineHeight = this.props.lineHeight;
+    const background = this.props.readingBackground;
     if (this.state.engine === "seamless") {
       const flow = this.flow;
       const container = this.containerRef.current;
@@ -209,16 +214,27 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           : 0;
       flow.style.fontSize = `${16 * scale}px`;
       flow.style.lineHeight = String(lineHeight);
+      flow.style.background = background;
       container.scrollTop = Math.max(
         0,
         anchor * container.scrollHeight - container.clientHeight * 0.3,
       );
     } else if (this.state.engine === "foliate") {
+      if (this.state.fixedLayout) {
+        // PDF/CBZ: the page itself is the document's own paper — apply the
+        // background to the letterbox (the container) instead
+        const container = this.containerRef.current;
+        if (container) container.style.background = background;
+        return;
+      }
       const renderer = this.view?.renderer as
         | (HTMLElement & { setStyles?: (css: string) => void })
         | null
         | undefined;
-      renderer?.setStyles?.(textScaleCss(scale, lineHeight));
+      renderer?.setStyles?.(
+        textScaleCss(scale, lineHeight) +
+          `\nhtml, body { background: ${background} !important; }`,
+      );
     }
   }
 
@@ -236,6 +252,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     flow.className = "book-flow";
     flow.style.fontSize = `${16 * this.props.textScale}px`;
     flow.style.lineHeight = String(this.props.lineHeight);
+    flow.style.background = this.props.readingBackground;
     this.flow = flow;
     container.append(flow);
     let cancelled = false;
@@ -607,7 +624,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           | (HTMLElement & { setStyles?: (css: string) => void })
           | null;
         renderer?.setStyles?.(
-          textScaleCss(this.props.textScale, this.props.lineHeight),
+          textScaleCss(this.props.textScale, this.props.lineHeight) +
+            `\nhtml, body { background: ${this.props.readingBackground} !important; }`,
         );
         const hasSessionFraction = this.fraction > 0.001;
         const savedCfi =
@@ -731,6 +749,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       flowMode,
       textScale,
       lineHeight,
+      readingBackground,
       progress,
       onToggleToc,
       onToggleControls,
@@ -738,6 +757,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       onClose,
       onTextScale,
       onLineHeight,
+      onReadingBackground,
     } = this.props;
     return (
       <>
@@ -788,8 +808,10 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
               flowMode={flowMode}
               textScale={textScale}
               lineHeight={lineHeight}
+              readingBackground={readingBackground}
               onTextScale={onTextScale}
               onLineHeight={onLineHeight}
+              onReadingBackground={onReadingBackground}
               onToggleFlow={onToggleFlow}
             />
           </div>

@@ -1,0 +1,105 @@
+/*
+ * Copyright 2026 Alex Degner (alex@ergofox.me)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// ── reader controls strip: background presets, text size, line spacing ────
+
+.reader-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  // reserve the zone of the absolutely-pinned mode toggle so the centered
+  // group never slides under it (its focus ring would look torn)
+  margin-right: 4rem;
+
+  .button {
+    margin: 0;
+  }
+
+  .background-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    .swatch-btn {
+      min-height: 2.75rem;
+      border-radius: 999px;
+      align-items: center;
+      padding: 0.3rem 0.5rem;
+    }
+
+    .swatch {
+      // a square filled with the preset color, next to the drip icon.
+      // All button border settings are explicitly reset here so the
+      // square always renders with its own 1px outline
+      display: block;
+      width: 1.15rem;
+      height: 1.15rem;
+      border: 1px solid var(--md-outline);
+      border-radius: 0;
+      box-shadow: none;
+    }
+
+    // the selection ring lives on the swatch itself; the button's own
+    // focus ring would draw around the square and look like a foreign
+    // border
+    .swatch-btn:focus:not(:active) {
+      border-color: transparent;
+      box-shadow: none;
+    }
+
+    .swatch.active {
+      box-shadow: 0 0 0 2px var(--md-primary);
+    }
+  }
+
+  .text-size-group {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+
+    .letter-a {
+      font-weight: 400;
+      font-size: 1.35rem;
+      line-height: 1;
+    }
+  }
+
+  .line-height-group {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  // the layout mode toggle is pinned to the right edge of the panel
+  .flow-btn {
+    position: absolute;
+    right: 1rem;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.3rem 0;
+    justify-content: center;
+  }
+}
+
+.controls-spacer {
+  flex: none;
+  align-self: stretch;
+  width: 1px;
+  background: var(--md-outline-variant);
+  margin: 0 0.5rem;
+}

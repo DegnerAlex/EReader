@@ -23,6 +23,7 @@ import {
 } from "react-bulma-components";
 import { FaFolder } from "react-icons/fa6";
 import { iconFor } from "./books";
+import "./FileBrowser.scss";
 
 export interface FileBrowserProps {
   folder: string | null;

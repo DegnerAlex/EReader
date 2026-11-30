@@ -71,3 +71,11 @@ export async function getLineHeight(): Promise<number | null> {
 export async function saveLineHeight(value: number): Promise<void> {
   await store.set("lineHeight", value);
 }
+
+export async function getReadingBackground(): Promise<string | null> {
+  return (await store.get<string>("readingBackground")) ?? null;
+}
+
+export async function saveReadingBackground(value: string): Promise<void> {
+  await store.set("readingBackground", value);
+}

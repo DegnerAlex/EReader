@@ -1,39 +1,75 @@
 import { Component } from "preact/compat";
 import { Button } from "react-bulma-components";
 import {
-  FaMinus,
-  FaPlus,
+  FaFillDrip,
   FaRotateLeft,
   FaTableColumns,
   FaTableList,
   FaTextHeight,
 } from "react-icons/fa6";
 import type { FlowMode } from "./BookReader";
+import "./ReaderControls.scss";
 
 export interface ReaderControlsProps {
   flowMode: FlowMode;
   textScale: number;
   lineHeight: number;
+  readingBackground: string;
   onTextScale: (scale: number) => void;
   onLineHeight: (value: number) => void;
+  onReadingBackground: (value: string) => void;
   onToggleFlow: () => void;
 }
 
-// presentation-only control strip: the text size group is centered in the
-// panel, the layout mode toggle is pinned to the right edge
+// background presets: white (default), gray paper, yellowed paper
+const READING_BACKGROUNDS = [
+  { name: "White background", value: "#ffffff" },
+  { name: "Gray paper", value: "#e0e0dd" },
+  { name: "Yellowed paper", value: "#e6d8a8" },
+];
+
+// presentation-only control strip: background presets, text size group,
+// line spacing group, and the layout mode toggle (pinned right)
 export class ReaderControls extends Component<ReaderControlsProps> {
   render() {
-    const { flowMode, textScale, lineHeight, onTextScale, onLineHeight, onToggleFlow } = this.props;
+    const {
+      flowMode,
+      textScale,
+      lineHeight,
+      readingBackground,
+      onTextScale,
+      onLineHeight,
+      onReadingBackground,
+      onToggleFlow,
+    } = this.props;
     return (
       <div className="reader-controls">
+        <div className="background-group">
+          {READING_BACKGROUNDS.map(({ name, value }) => (
+            <Button
+              key={value}
+              className="swatch-btn"
+              title={name}
+              onClick={() => onReadingBackground(value)}
+            >
+              <FaFillDrip />&nbsp;
+              <span
+                className={"swatch" + (readingBackground === value ? " active" : "")}
+                style={{ background: value }}
+              />
+            </Button>
+          ))}
+        </div>
+
+        <div className="controls-spacer" />
+
         <div className="text-size-group">
           <Button
             className="control-btn"
             title="Decrease text size"
             onClick={() => onTextScale(Math.max(0.5, textScale / 1.1))}
           >
-            <span className="letter-a">A</span>
-            <FaMinus />
+            <span className="letter-a">A&nbsp;-</span>
           </Button>
           <Button
             className="control-btn"
@@ -47,8 +83,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             title="Increase text size"
             onClick={() => onTextScale(Math.min(3, textScale * 1.1))}
           >
-            <span className="letter-a">A</span>
-            <FaPlus />
+            <span className="letter-a">A&nbsp;+</span>
           </Button>
         </div>
 
@@ -61,7 +96,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
           >
             <FaTextHeight />
-            <FaMinus />
+            &nbsp;-
           </Button>
           <Button
             className="control-btn"
@@ -75,8 +110,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             title="Increase line spacing"
             onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
           >
-            <FaTextHeight />
-            <FaPlus />
+            <FaTextHeight /> &nbsp;+
           </Button>
         </div>
 

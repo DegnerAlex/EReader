@@ -19,11 +19,13 @@ import { Notification } from "react-bulma-components";
 import {
   getFolder,
   getLineHeight,
+  getReadingBackground,
   getReadingPosition,
   getTextScale,
   getTocOpen,
   saveFolder,
   saveLineHeight,
+  saveReadingBackground,
   saveReadingPosition,
   saveTextScale,
   saveTocOpen,
@@ -49,6 +51,7 @@ interface AppState {
   flowMode: FlowMode;
   textScale: number;
   lineHeight: number;
+  readingBackground: string;
   savedPosition: ReadingPosition | null;
   loading: boolean;
   error: string;
@@ -66,6 +69,7 @@ class App extends Component<Record<string, never>, AppState> {
     flowMode: "scrolled",
     textScale: 1,
     lineHeight: 1.6,
+    readingBackground: "#ffffff",
     savedPosition: null,
     loading: false,
     error: "",
@@ -86,6 +90,9 @@ class App extends Component<Record<string, never>, AppState> {
     });
     void getLineHeight().then((value) => {
       if (value && value >= 1.0 && value <= 3.0) this.setState({ lineHeight: value });
+    });
+    void getReadingBackground().then((value) => {
+      if (value) this.setState({ readingBackground: value });
     });
     void getTocOpen().then((open) => {
       if (open != null) this.setState({ tocOpen: open });
@@ -226,6 +233,7 @@ class App extends Component<Record<string, never>, AppState> {
       flowMode,
       textScale,
       lineHeight,
+      readingBackground,
       progress,
       savedPosition,
     } = this.state;
@@ -248,6 +256,7 @@ class App extends Component<Record<string, never>, AppState> {
             flowMode={flowMode}
             textScale={textScale}
             lineHeight={lineHeight}
+            readingBackground={readingBackground}
             progress={progress}
             onToggleToc={() => {
               const next = !tocOpen;
@@ -270,6 +279,10 @@ class App extends Component<Record<string, never>, AppState> {
             onLineHeight={(value) => {
               this.setState({ lineHeight: value });
               void saveLineHeight(value);
+            }}
+            onReadingBackground={(value) => {
+              this.setState({ readingBackground: value });
+              void saveReadingBackground(value);
             }}
             onLoaded={(tocItems) => {
               this.setState({ toc: tocItems });
