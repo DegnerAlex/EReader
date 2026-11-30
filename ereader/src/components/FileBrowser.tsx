@@ -18,20 +18,42 @@ import {
   Container,
   Heading,
   Navbar,
-  Panel,
   Section,
 } from "react-bulma-components";
 import { FaFolder } from "react-icons/fa6";
 import { iconFor } from "./books";
 import "./FileBrowser.scss";
 
+export interface FileEntry {
+  name: string;
+  isDirectory?: boolean;
+  size?: number;
+  mtime?: Date;
+}
+
 export interface FileBrowserProps {
   folder: string | null;
-  entries: { name: string; isDirectory?: boolean }[];
+  entries: FileEntry[];
   loading: boolean;
   onPickFolder: () => void;
   onOpen: (name: string) => void;
 }
+
+const formatSize = (bytes: number) => {
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${rounded} ${units[unit]}`;
+};
+
+const formatDate = (date: Date) =>
+  `${date.toLocaleDateString(undefined, { day: "2-digit", month: "short" })} ` +
+  date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
 export class FileBrowser extends Component<FileBrowserProps> {
   render() {
@@ -67,27 +89,30 @@ export class FileBrowser extends Component<FileBrowserProps> {
 
         <main className="workspace">
           {folder ? (
-            <Container>
-              <Panel className="file-panel">
-                {entries.map((entry) => (
-                  <Panel.Block
-                    key={entry.name}
-                    className="file-row"
-                    onClick={() => onOpen(entry.name)}
-                  >
-                    <Panel.Icon className="file-icon">
-                      {iconFor(entry.name, entry.isDirectory)}
-                    </Panel.Icon>
-                    <span className="file-name">{entry.name}</span>
-                  </Panel.Block>
-                ))}
-                {entries.length === 0 && (
-                  <Panel.Block className="workspace-empty">
-                    Folder is empty
-                  </Panel.Block>
-                )}
-              </Panel>
-            </Container>
+            <div className="file-list">
+              {entries.map((entry) => (
+                <div
+                  key={entry.name}
+                  className="file-row"
+                  onClick={() => onOpen(entry.name)}
+                >
+                  <span className="file-icon">
+                    {iconFor(entry.name, entry.isDirectory)}
+                  </span>
+                  <span className="file-name">{entry.name}</span>
+                  <span className="file-meta">
+                    {!entry.isDirectory &&
+                      typeof entry.size === "number" &&
+                      formatSize(entry.size)}
+                    {entry.mtime instanceof Date &&
+                      ` · ${formatDate(entry.mtime)}`}
+                  </span>
+                </div>
+              ))}
+              {entries.length === 0 && (
+                <div className="workspace-empty">Folder is empty</div>
+              )}
+            </div>
           ) : (
             <Section>
               <Container>

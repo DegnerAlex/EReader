@@ -14,7 +14,7 @@
 
 import { Component } from "preact/compat";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { readFile, readDir, watchImmediate } from "@tauri-apps/plugin-fs";
+import { readFile, readDir, stat, watchImmediate } from "@tauri-apps/plugin-fs";
 import { Notification } from "react-bulma-components";
 import {
   getFolder,
@@ -33,7 +33,7 @@ import {
 } from "./settings";
 import { isEbook, joinPath } from "./components/books";
 import type { FlatTocItem } from "./components/books";
-import { FileBrowser } from "./components/FileBrowser";
+import { FileBrowser, type FileEntry } from "./components/FileBrowser";
 import { BookReader } from "./components/BookReader";
 import type { FlowMode, LocationDetail } from "./components/BookReader";
 import "./App.scss";
@@ -42,7 +42,7 @@ import "./App.scss";
 
 interface AppState {
   folder: string | null;
-  entries: { name: string; isDirectory?: boolean }[];
+  entries: FileEntry[];
   session: { name: string; data: Uint8Array } | null;
   toc: FlatTocItem[];
   tocOpen: boolean;
@@ -131,7 +131,24 @@ class App extends Component<Record<string, never>, AppState> {
   private loadFolder = async (path: string) => {
     try {
       const list = await readDir(path);
-      const sorted = [...list].sort(
+      // enrich with file size and modification time
+      const enriched = await Promise.all(
+        list.map(async (entry) => {
+          if (entry.isDirectory) return { ...entry };
+          try {
+            const info = await stat(joinPath(path, entry.name));
+            return {
+              ...entry,
+              size: info.size,
+              mtime: info.mtime ?? undefined,
+            };
+          } catch (e) {
+            console.error("[stat failed]", entry.name, String(e));
+            return { ...entry };
+          }
+        }),
+      );
+      const sorted = [...enriched].sort(
         (a, b) =>
           Number(!!b.isDirectory) - Number(!!a.isDirectory) ||
           a.name.localeCompare(b.name),

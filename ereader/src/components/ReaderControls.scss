@@ -19,6 +19,7 @@
 .reader-controls {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.5rem;
   // reserve the zone of the absolutely-pinned mode toggle so the centered
   // group never slides under it (its focus ring would look torn)

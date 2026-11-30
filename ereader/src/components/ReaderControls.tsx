@@ -1,129 +1,129 @@
-import { Component } from "preact/compat";
-import { Button } from "react-bulma-components";
+import {Component} from "preact/compat";
+import {Button} from "react-bulma-components";
 import {
-  FaFillDrip,
-  FaRotateLeft,
-  FaTableColumns,
-  FaTableList,
-  FaTextHeight,
+    FaFillDrip,
+    FaRotateLeft,
+    FaTableColumns,
+    FaTableList,
+    FaTextHeight,
 } from "react-icons/fa6";
-import type { FlowMode } from "./BookReader";
+import type {FlowMode} from "./BookReader";
 import "./ReaderControls.scss";
 
 export interface ReaderControlsProps {
-  flowMode: FlowMode;
-  textScale: number;
-  lineHeight: number;
-  readingBackground: string;
-  onTextScale: (scale: number) => void;
-  onLineHeight: (value: number) => void;
-  onReadingBackground: (value: string) => void;
-  onToggleFlow: () => void;
+    flowMode: FlowMode;
+    textScale: number;
+    lineHeight: number;
+    readingBackground: string;
+    onTextScale: (scale: number) => void;
+    onLineHeight: (value: number) => void;
+    onReadingBackground: (value: string) => void;
+    onToggleFlow: () => void;
 }
 
 // background presets: white (default), gray paper, yellowed paper
 const READING_BACKGROUNDS = [
-  { name: "White background", value: "#ffffff" },
-  // follows the top bar color in both color schemes
-  { name: "Panel color", value: "var(--md-surface-container)" },
-  { name: "Gray paper", value: "#e0e0dd" },
-  { name: "Yellowed paper", value: "#eae0c0" },
+    {name: "White background", value: "#ffffff"},
+    // follows the top bar color in both color schemes
+    {name: "Panel color", value: "var(--md-surface-container)"},
+    {name: "Gray paper", value: "#e0e0dd"},
+    {name: "Yellowed paper", value: "#eae0c0"},
 ];
 
 // presentation-only control strip: background presets, text size group,
 // line spacing group, and the layout mode toggle (pinned right)
 export class ReaderControls extends Component<ReaderControlsProps> {
-  render() {
-    const {
-      flowMode,
-      textScale,
-      lineHeight,
-      readingBackground,
-      onTextScale,
-      onLineHeight,
-      onReadingBackground,
-      onToggleFlow,
-    } = this.props;
-    return (
-      <div className="reader-controls">
-        <div className="background-group">
-          {READING_BACKGROUNDS.map(({ name, value }) => (
-            <Button
-              key={value}
-              className="swatch-btn"
-              title={name}
-              onClick={() => onReadingBackground(value)}
-            >
-              <FaFillDrip />&nbsp;
-              <span
-                className={"swatch" + (readingBackground === value ? " active" : "")}
-                style={{ background: value }}
-              />
-            </Button>
-          ))}
-        </div>
+    render() {
+        const {
+            flowMode,
+            textScale,
+            lineHeight,
+            readingBackground,
+            onTextScale,
+            onLineHeight,
+            onReadingBackground,
+            onToggleFlow,
+        } = this.props;
+        return (
+            <div className="reader-controls">
+                <div className="background-group">
+                    {READING_BACKGROUNDS.map(({name, value}) => (
+                        <Button
+                            key={value}
+                            className="swatch-btn"
+                            title={name}
+                            onClick={() => onReadingBackground(value)}
+                        >
+                            <FaFillDrip/>&nbsp;
+                            <span
+                                className={"swatch" + (readingBackground === value ? " active" : "")}
+                                style={{background: value}}
+                            />
+                        </Button>
+                    ))}
+                </div>
 
-        <div className="controls-spacer" />
+                <div className="controls-spacer"/>
 
-        <div className="text-size-group">
-          <Button
-            className="control-btn"
-            title="Decrease text size"
-            onClick={() => onTextScale(Math.max(0.5, textScale / 1.1))}
-          >
-            <span className="letter-a">A&nbsp;-</span>
-          </Button>
-          <Button
-            className="control-btn"
-            title="Reset text size"
-            onClick={() => onTextScale(1)}
-          >
-            <FaRotateLeft />
-          </Button>
-          <Button
-            className="control-btn"
-            title="Increase text size"
-            onClick={() => onTextScale(Math.min(3, textScale * 1.1))}
-          >
-            <span className="letter-a">A&nbsp;+</span>
-          </Button>
-        </div>
+                <div className="text-size-group">
+                    <Button
+                        className="control-btn"
+                        title="Decrease text size"
+                        onClick={() => onTextScale(Math.max(0.5, textScale / 1.1))}
+                    >
+                        <span className="letter-a">A&nbsp;-</span>
+                    </Button>
+                    <Button
+                        className="control-btn"
+                        title="Reset text size"
+                        onClick={() => onTextScale(1)}
+                    >
+                        <FaRotateLeft/>
+                    </Button>
+                    <Button
+                        className="control-btn"
+                        title="Increase text size"
+                        onClick={() => onTextScale(Math.min(3, textScale * 1.1))}
+                    >
+                        <span className="letter-a">A&nbsp;+</span>
+                    </Button>
+                </div>
 
-        <div className="controls-spacer" />
+                <div className="controls-spacer"/>
 
-        <div className="line-height-group">
-          <Button
-            className="control-btn"
-            title="Decrease line spacing"
-            onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
-          >
-            <FaTextHeight />
-            &nbsp;-
-          </Button>
-          <Button
-            className="control-btn"
-            title="Reset line spacing"
-            onClick={() => onLineHeight(1.6)}
-          >
-            <FaRotateLeft />
-          </Button>
-          <Button
-            className="control-btn"
-            title="Increase line spacing"
-            onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
-          >
-            <FaTextHeight /> &nbsp;+
-          </Button>
-        </div>
+                <div className="line-height-group">
+                    <Button
+                        className="control-btn"
+                        title="Decrease line spacing"
+                        onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
+                    >
+                        <FaTextHeight/>
+                        &nbsp;-
+                    </Button>
+                    <Button
+                        className="control-btn"
+                        title="Reset line spacing"
+                        onClick={() => onLineHeight(1.6)}
+                    >
+                        <FaRotateLeft/>
+                    </Button>
+                    <Button
+                        className="control-btn"
+                        title="Increase line spacing"
+                        onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
+                    >
+                        <FaTextHeight/> &nbsp;+
+                    </Button>
+                </div>
 
-        <Button
-          className="control-btn flow-btn"
-          title={flowMode === "scrolled" ? "Paginated mode" : "Scrolling mode"}
-          onClick={onToggleFlow}
-        >
-          {flowMode === "scrolled" ? <FaTableColumns /> : <FaTableList />}
-        </Button>
-      </div>
-    );
-  }
+                <Button
+                    className="control-btn flow-btn"
+                    title={flowMode === "scrolled" ? "Paginated mode" : "Scrolling mode"}
+                    onClick={onToggleFlow}
+                >
+                    {flowMode === "scrolled" ? <FaTableColumns/> : <FaTableList/>}
+                </Button>
+            </div>
+        );
+    }
 }

@@ -224,17 +224,21 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           : 0;
       flow.style.fontSize = `${16 * scale}px`;
       flow.style.lineHeight = String(lineHeight);
+      // the background goes on the container too: the flow is only as tall
+      // as its content, the area below it (and above, before the first
+      // section fills) would otherwise show the default surface color
       flow.style.background = background;
+      container.style.background = background;
       container.scrollTop = Math.max(
         0,
         anchor * container.scrollHeight - container.clientHeight * 0.3,
       );
     } else if (this.state.engine === "foliate") {
+      // the container behind the view is painted too: the foliate view
+      // renders after the book opens, before that the gap would show
+      const foliateContainer = this.containerRef.current;
+      if (foliateContainer) foliateContainer.style.background = background;
       if (this.state.fixedLayout) {
-        // PDF/CBZ: the page itself is the document's own paper — apply the
-        // background to the letterbox (the container) instead
-        const container = this.containerRef.current;
-        if (container) container.style.background = background;
         return;
       }
       const renderer = this.view?.renderer as
@@ -264,6 +268,9 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     flow.style.lineHeight = String(this.props.lineHeight);
     flow.style.background = this.props.readingBackground;
     this.flow = flow;
+    // paint the container too: the preset must cover the whole reading
+    // area from the very first render, not only after a control change
+    container.style.background = this.props.readingBackground;
     container.append(flow);
     let cancelled = false;
     const disposers: Array<() => void> = [];
@@ -355,6 +362,16 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       doc
         .querySelectorAll("style, link, script, meta, title")
         .forEach((node) => node.remove());
+      // strip inline background declarations: blocks carrying their own
+      // `style="background: ..."` or `bgcolor` would paint white patches
+      // over the reading background
+      doc.querySelectorAll("*").forEach((node) => {
+        const el = node as HTMLElement & { removeAttribute?: (a: string) => void };
+        el.style?.removeProperty("background");
+        el.style?.removeProperty("background-color");
+        el.removeAttribute?.("bgcolor");
+        el.removeAttribute?.("background");
+      });
       // namespace ids and rewrite internal links so cross-section
       // references keep working inside the merged document
       const prefix = `s${i}-`;
@@ -572,6 +589,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
 
     const view = document.createElement("foliate-view");
     this.view = view;
+    container.style.background = this.props.readingBackground;
     container.append(view);
 
     const onRelocateListener = (e: Event) => {

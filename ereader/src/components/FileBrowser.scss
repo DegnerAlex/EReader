@@ -16,6 +16,58 @@
 
 // ── file browser screen ────────────────────────────────────────────────────
 
+.workspace {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1rem;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  padding: 0.45rem 0.75rem;
+  border-radius: 8px;
+  cursor: pointer;
+
+  &:hover {
+    background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+  }
+
+  .file-icon {
+    display: inline-flex;
+    align-items: center;
+
+    // same size as the button icons across both screens
+    svg {
+      display: block;
+      width: 2rem;
+      height: 2rem;
+    }
+  }
+
+  .file-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .file-meta {
+    flex: none;
+    color: var(--md-on-surface-variant);
+    font-size: 0.8em;
+    white-space: nowrap;
+  }
+}
+
+.workspace-empty {
+  padding: 2rem 1rem;
+  color: var(--md-on-surface-variant);
+  text-align: center;
+}
+
 .navbar.topbar {
   .folder-path {
     min-width: 0;
@@ -67,8 +119,17 @@
   }
 
   .file-name {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .file-meta {
+    flex: none;
+    color: var(--md-on-surface-variant);
+    font-size: 0.8em;
     white-space: nowrap;
   }
 }

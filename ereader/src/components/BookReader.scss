@@ -74,6 +74,21 @@
   min-height: 0;
 }
 
+// Bulma styles bare elements globally (pre, blockquote, table…). The book
+// content is rendered inline in this document, so those styles would leak
+// into it — reset the backgrounds/shapes Bulma applies
+.book-flow {
+  pre,
+  blockquote,
+  table,
+  hr {
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 0;
+  }
+}
+
 // fixed-layout books (PDF/CBZ): the page centers in the whole window —
 // the bars float above the top strip of the reader
 .reader.fixed-full {
@@ -135,6 +150,8 @@ foliate-view {
   svg {
     max-width: 100%;
     height: auto;
+    // white image backgrounds blend into the reading background
+    mix-blend-mode: multiply;
   }
 
   h1,
