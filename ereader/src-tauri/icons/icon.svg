@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 320" width="400" height="320">
+  <defs>
+    
+    <linearGradient id="purpleCoverGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#D86BFF" />
+      <stop offset="25%" stop-color="#B138F5" />
+      <stop offset="75%" stop-color="#9A26E0" />
+      <stop offset="100%" stop-color="#7613B5" />
+    </linearGradient>
+
+    <linearGradient id="purpleHighlight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+
+    
+    <linearGradient id="blueCoverGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4AA4FF" />
+      <stop offset="25%" stop-color="#1E78E8" />
+      <stop offset="75%" stop-color="#115CC4" />
+      <stop offset="100%" stop-color="#0A3F91" />
+    </linearGradient>
+
+    
+    <linearGradient id="pagesGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#C8CCD6" />
+      <stop offset="18%" stop-color="#EAEDF4" />
+      <stop offset="50%" stop-color="#F7F8FC" />
+      <stop offset="85%" stop-color="#E2E5EE" />
+      <stop offset="100%" stop-color="#BFC4D0" />
+    </linearGradient>
+
+    <linearGradient id="pagesInnerShadow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8F96A8" stop-opacity="0.65" />
+      <stop offset="12%" stop-color="#8F96A8" stop-opacity="0.15" />
+      <stop offset="85%" stop-color="#8F96A8" stop-opacity="0" />
+      <stop offset="100%" stop-color="#7B8294" stop-opacity="0.35" />
+    </linearGradient>
+
+    
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#121826" flood-opacity="0.22" />
+    </filter>
+  </defs>
+
+  
+  <g id="bottom-book">
+    
+    <path d="M 85 170 L 368 170 Q 354 222 368 274 L 85 274 A 52 52 0 0 1 85 170 Z" fill="url(#pagesGrad)" />
+    <path d="M 85 170 L 368 170 Q 354 222 368 274 L 85 274 A 52 52 0 0 1 85 170 Z" fill="url(#pagesInnerShadow)" />
+    
+    
+    <g stroke="#B8BECD" stroke-width="1" opacity="0.6">
+      <line x1="65" y1="192" x2="362" y2="192" />
+      <line x1="56" y1="207" x2="360" y2="207" />
+      <line x1="54" y1="222" x2="360" y2="222" />
+      <line x1="56" y1="237" x2="360" y2="237" />
+      <line x1="65" y1="252" x2="362" y2="252" />
+    </g>
+
+    
+    <path d="M 374 156 
+             L 92 156 
+             A 66 66 0 0 0 92 288 
+             L 374 288 
+             A 14 14 0 0 0 388 274 
+             A 14 14 0 0 0 374 260 
+             L 92 260 
+             A 38 38 0 0 1 92 184 
+             L 374 184 
+             A 14 14 0 0 0 388 170 
+             A 14 14 0 0 0 374 156 Z" fill="url(#blueCoverGrad)" />
+
+    
+    <path d="M 372 162 
+             L 92 162 
+             A 60 60 0 0 0 34 218" fill="none" stroke="url(#purpleHighlight)" stroke-width="5" stroke-linecap="round" />
+    <line x1="92" y1="265" x2="372" y2="265" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0.35" />
+  </g>
+
+  
+  <g id="top-book" filter="url(#softShadow)">
+    
+    <path d="M 62 46 L 344 46 Q 330 98 344 150 L 62 150 A 52 52 0 0 1 62 46 Z" fill="url(#pagesGrad)" />
+    <path d="M 62 46 L 344 46 Q 330 98 344 150 L 62 150 A 52 52 0 0 1 62 46 Z" fill="url(#pagesInnerShadow)" />
+
+    
+    <g stroke="#B8BECD" stroke-width="1" opacity="0.6">
+      <line x1="42" y1="68" x2="338" y2="68" />
+      <line x1="33" y1="83" x2="336" y2="83" />
+      <line x1="31" y1="98" x2="336" y2="98" />
+      <line x1="33" y1="113" x2="336" y2="113" />
+      <line x1="42" y1="128" x2="338" y2="128" />
+    </g>
+
+    
+    <path d="M 348 32 
+             L 68 32 
+             A 66 66 0 0 0 68 164 
+             L 348 164 
+             A 14 14 0 0 0 362 150 
+             A 14 14 0 0 0 348 136 
+             L 68 136 
+             A 38 38 0 0 1 68 60 
+             L 348 60 
+             A 14 14 0 0 0 362 46 
+             A 14 14 0 0 0 348 32 Z" fill="url(#purpleCoverGrad)" />
+
+    
+    <path d="M 346 38 
+             L 68 38 
+             A 60 60 0 0 0 10 94" fill="none" stroke="url(#purpleHighlight)" stroke-width="5" stroke-linecap="round" />
+    <line x1="68" y1="141" x2="346" y2="141" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity="0.35" />
+  </g>
+</svg>

@@ -96,7 +96,16 @@ class App extends Component<Record<string, never>, AppState> {
   // the library root chosen via the dialog; navigation never goes above it
   private rootFolder: string | null = null;
 
+  private dismissSplash = () => {
+    const el = document.getElementById("splash");
+    if (!el) return;
+    el.classList.add("splash-hide");
+    setTimeout(() => el.remove(), 400);
+  };
+
   componentDidMount() {
+    // the app shell is rendered: dismiss the static splash screen
+    this.dismissSplash();
     // restore settings from the previous session
     void getFolder().then((path) => {
       if (path) {

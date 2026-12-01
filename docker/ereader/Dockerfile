@@ -54,3 +54,34 @@ RUN curl -sL https://deb.nodesource.com/setup_22.x | bash - && \
         apt-get install -y nodejs && \
         npm install --global --allow-scripts=pnpm pnpm
 
+# ── Android toolchain (Tauri 2 mobile builds) ───────────────────────────────
+# JDK 17 for Gradle, plus unzip for the SDK cmdline-tools archive.
+RUN apt-get install -y openjdk-17-jdk-headless unzip
+
+# Android SDK: commandline tools are laid out as
+# $ANDROID_HOME/cmdline-tools/latest so sdkmanager infers the SDK root.
+ENV ANDROID_HOME=/opt/android-sdk
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+RUN mkdir -p ${ANDROID_HOME}/cmdline-tools && \
+    curl -sLo /tmp/cmdline-tools.zip \
+      https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip && \
+    unzip -q /tmp/cmdline-tools.zip -d ${ANDROID_HOME}/cmdline-tools && \
+    mv ${ANDROID_HOME}/cmdline-tools/cmdline-tools ${ANDROID_HOME}/cmdline-tools/latest && \
+    rm /tmp/cmdline-tools.zip
+ENV PATH="${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platform-tools:${PATH}"
+
+# Accept licenses, then install what Tauri needs: platform tools, the Android
+# platform Gradle compiles against, build tools and the NDK for Rust linking.
+RUN yes | sdkmanager --licenses > /dev/null && \
+    sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" \
+               "ndk;27.0.12077973"
+
+ENV NDK_HOME=${ANDROID_HOME}/ndk/27.0.12077973
+ENV PATH="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin:${PATH}"
+
+# Rust cross-compile targets for the four ABIs Tauri supports and cargo-ndk
+# to drive the linker without hand-written config.
+RUN rustup target add aarch64-linux-android armv7-linux-androideabi \
+                      i686-linux-android x86_64-linux-android && \
+    cargo install cargo-ndk --locked
+

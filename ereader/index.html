@@ -18,12 +18,70 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>EReader</title>
+    <style>
+      /* splash screen: static markup shown before any JS is loaded,
+         dismissed by the app after mount */
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: #fafafa;
+        color-scheme: light dark;
+        user-select: none;
+        transition: opacity 0.35s ease;
+      }
+      @media (prefers-color-scheme: dark) {
+        #splash { background: #131316; }
+      }
+      #splash.splash-hide {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .splash-brand {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+      }
+      .splash-icon {
+        height: 84px;
+        width: auto;
+        display: block;
+      }
+      .splash-name {
+        font-size: 59px;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.02em;
+        /* the two book colors: purple cover over blue cover */
+        background: linear-gradient(
+          90deg,
+          #b138f5 0%,
+          #9a26e0 38%,
+          #1e78e8 68%,
+          #115cc4 100%
+        );
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+    </style>
   </head>
 
   <body>
+    <div id="splash" aria-label="Loading">
+      <div class="splash-brand">
+        <img class="splash-icon" src="/icon.svg" alt="" />
+        <span class="splash-name">EReader</span>
+      </div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
