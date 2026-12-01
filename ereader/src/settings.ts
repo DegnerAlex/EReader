@@ -79,3 +79,33 @@ export async function getReadingBackground(): Promise<string | null> {
 export async function saveReadingBackground(value: string): Promise<void> {
   await store.set("readingBackground", value);
 }
+
+export type SortDir = "off" | "asc" | "desc";
+
+const sortDirs: SortDir[] = ["off", "asc", "desc"];
+
+export async function getNameSort(): Promise<SortDir> {
+  const value = await store.get<string>("nameSort");
+  return sortDirs.includes(value as SortDir) ? (value as SortDir) : "asc";
+}
+
+export async function saveNameSort(value: SortDir): Promise<void> {
+  await store.set("nameSort", value);
+}
+
+export async function getDateSort(): Promise<SortDir> {
+  const value = await store.get<string>("dateSort");
+  return sortDirs.includes(value as SortDir) ? (value as SortDir) : "off";
+}
+
+export async function saveDateSort(value: SortDir): Promise<void> {
+  await store.set("dateSort", value);
+}
+
+export async function getDeepScan(): Promise<boolean> {
+  return (await store.get<boolean>("deepScan")) === true;
+}
+
+export async function saveDeepScan(value: boolean): Promise<void> {
+  await store.set("deepScan", value);
+}

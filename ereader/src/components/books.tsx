@@ -1,28 +1,31 @@
-// Copyright 2026 Alex Degner (alex@ergofox.me)
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * Copyright 2026 Alex Degner (alex@ergofox.me)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
 import {
-  FaBookOpen,
-  FaFile,
-  FaFolder,
-  FaImage,
+  FaRegFile,
+  FaRegFileImage,
+  FaRegFileLines,
+  FaRegFilePdf,
+  FaRegFolder,
 } from "react-icons/fa6";
 
-// TOC types are shared across the book-utils helpers, the reader and the
-// app shell
+// TOC types are shared across the reader and the app shell
 export type TocItem = { label: string; href: string; subitems: TocItem[] | null };
 export type FlatTocItem = TocItem & { depth: number };
+
 export const EBOOK_EXTENSIONS = [
   "epub",
   "mobi",
@@ -36,22 +39,26 @@ export const EBOOK_EXTENSIONS = [
 export const extension = (name: string) =>
   name.split(".").pop()?.toLowerCase() ?? "";
 
-export const isEbook = (name: string) => EBOOK_EXTENSIONS.includes(extension(name));
+export const isEbook = (name: string) =>
+  EBOOK_EXTENSIONS.includes(extension(name));
 
+// outline (non-filled) glyphs for the file list icons
 export const iconFor = (name: string, isDirectory?: boolean) => {
-  if (isDirectory) return <FaFolder />;
+  if (isDirectory) return <FaRegFolder />;
   switch (extension(name)) {
+    case "pdf":
+      return <FaRegFilePdf />;
     case "cbz":
-      return <FaImage />;
+      return <FaRegFileImage />;
     case "epub":
     case "mobi":
     case "azw3":
     case "azw":
     case "fb2":
     case "fbz":
-      return <FaBookOpen />;
+      return <FaRegFileLines />;
     default:
-      return <FaFile />;
+      return <FaRegFile />;
   }
 };
 
@@ -64,11 +71,9 @@ export const flattenToc = (items: TocItem[], depth = 0): FlatTocItem[] =>
 export const joinPath = (dir: string, name: string) =>
   `${dir.replace(/\/$/, "")}/${name}`;
 
-// injected into the paginator's per-section styles: the same reader
-// typography the seamless (scroll) mode applies (book styles are stripped
-// there), so both modes render the text identically. Only content-level
-// elements are touched — the paginator fully controls html/body geometry
-// (columns, height, overflow) for pagination
+// injected into the paginator's per-section styles: the same text scale
+// and the same font family as the seamless (scroll) mode, where the book
+// content inherits the app font (book styles are stripped there)
 export const textScaleCss = (scale: number, lineHeight: number) => `
   html { color-scheme: light dark; }
   html, body {

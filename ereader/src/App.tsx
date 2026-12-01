@@ -19,20 +19,27 @@ import { Notification } from "react-bulma-components";
 import {
   getFolder,
   getLineHeight,
+  getNameSort,
   getReadingBackground,
   getReadingPosition,
   getTextScale,
   getTocOpen,
+  getDateSort,
+  getDeepScan,
   saveFolder,
   saveLineHeight,
+  saveNameSort,
   saveReadingBackground,
   saveReadingPosition,
+  saveDateSort,
+  saveDeepScan,
   saveTextScale,
   saveTocOpen,
   type ReadingPosition,
 } from "./settings";
 import { isEbook, joinPath } from "./components/books";
 import type { FlatTocItem } from "./components/books";
+import type { SortDir } from "./components/FileBrowser";
 import { FileBrowser, type FileEntry } from "./components/FileBrowser";
 import { BookReader } from "./components/BookReader";
 import type { FlowMode, LocationDetail } from "./components/BookReader";
@@ -55,6 +62,9 @@ interface AppState {
   savedPosition: ReadingPosition | null;
   loading: boolean;
   error: string;
+  nameSort: SortDir;
+  dateSort: SortDir;
+  deepScan: boolean;
 }
 
 class App extends Component<Record<string, never>, AppState> {
@@ -73,17 +83,26 @@ class App extends Component<Record<string, never>, AppState> {
     savedPosition: null,
     loading: false,
     error: "",
+    nameSort: "asc",
+    dateSort: "off",
+    deepScan: false,
   };
 
   private position: ReadingPosition = {};
   private positionKey: string | null = null;
   private positionSaveTimer: ReturnType<typeof setTimeout> | undefined;
   private unwatchFolder: (() => void) | null = null;
+  private rawEntries: FileEntry[] = [];
+  // the library root chosen via the dialog; navigation never goes above it
+  private rootFolder: string | null = null;
 
   componentDidMount() {
     // restore settings from the previous session
     void getFolder().then((path) => {
-      if (path) void this.selectFolder(path);
+      if (path) {
+        this.rootFolder = path;
+        void this.selectFolder(path, true);
+      }
     });
     void getTextScale().then((scale) => {
       if (scale && scale >= 0.5 && scale <= 3) this.setState({ textScale: scale });
@@ -97,6 +116,9 @@ class App extends Component<Record<string, never>, AppState> {
     void getTocOpen().then((open) => {
       if (open != null) this.setState({ tocOpen: open });
     });
+    void getNameSort().then((value) => this.setState({ nameSort: value }));
+    void getDateSort().then((value) => this.setState({ dateSort: value }));
+    void getDeepScan().then((value) => this.setState({ deepScan: value }));
   }
 
   componentWillUnmount() {
@@ -128,8 +150,14 @@ class App extends Component<Record<string, never>, AppState> {
     }
   }
 
-  private loadFolder = async (path: string) => {
+  private loadFolder = async (path: string, deep = this.state.deepScan) => {
     try {
+      if (deep) {
+        // recursive library view: scan everything below the root
+        this.rawEntries = await this.scanRecursive(path);
+        this.applySorting();
+        return true;
+      }
       const list = await readDir(path);
       // enrich with file size and modification time
       const enriched = await Promise.all(
@@ -148,12 +176,8 @@ class App extends Component<Record<string, never>, AppState> {
           }
         }),
       );
-      const sorted = [...enriched].sort(
-        (a, b) =>
-          Number(!!b.isDirectory) - Number(!!a.isDirectory) ||
-          a.name.localeCompare(b.name),
-      );
-      this.setState({ entries: sorted });
+      this.rawEntries = enriched;
+      this.applySorting();
       return true;
     } catch (e) {
       this.setState({ error: String(e) });
@@ -161,11 +185,67 @@ class App extends Component<Record<string, never>, AppState> {
     }
   };
 
-  private selectFolder = async (path: string) => {
+  // depth-first walk of the folder tree, books only (relative names shown)
+  private scanRecursive = async (root: string): Promise<FileEntry[]> => {
+    const out: FileEntry[] = [];
+    const queue: string[] = [root];
+    while (queue.length) {
+      const dir = queue.shift() as string;
+      let list;
+      try {
+        list = await readDir(dir);
+      } catch {
+        continue; // unreadable subtree, skip it
+      }
+      for (const entry of list) {
+        const full = joinPath(dir, entry.name);
+        if (entry.isDirectory) {
+          queue.push(full);
+          continue;
+        }
+        if (!isEbook(entry.name)) continue;
+        let size: number | undefined;
+        let mtime: Date | undefined;
+        try {
+          const info = await stat(full);
+          size = info.size;
+          mtime = info.mtime ?? undefined;
+        } catch {
+          // keep the file even if stat fails
+        }
+        out.push({
+          name: full.slice(root.length + 1),
+          size,
+          mtime,
+        });
+      }
+    }
+    return out;
+  };
+
+  private toggleDeepScan = async () => {
+    const next = !this.state.deepScan;
+    this.setState({ deepScan: next });
+    void saveDeepScan(next);
+    const { folder } = this.state;
+    if (!folder) return;
+    this.setState({ loading: true });
+    if (next) {
+      this.rawEntries = await this.scanRecursive(folder);
+      this.applySorting();
+    } else {
+      await this.loadFolder(folder, false);
+    }
+    this.setState({ loading: false });
+  };
+
+  private selectFolder = async (path: string, isRoot = false) => {
     this.setState({ error: "" });
     if (await this.loadFolder(path)) {
       this.setState({ folder: path });
-      await saveFolder(path);
+      // only the folder the user picked is the library root; plain
+      // navigation must not overwrite it
+      if (isRoot) await saveFolder(path);
     }
   };
 
@@ -173,15 +253,46 @@ class App extends Component<Record<string, never>, AppState> {
     this.setState({ error: "" });
     try {
       const path = await openDialog({ directory: true, multiple: false });
-      if (typeof path === "string") await this.selectFolder(path);
+      if (typeof path === "string") {
+        this.rootFolder = path;
+        await this.selectFolder(path, true);
+      }
     } catch (e) {
       this.setState({ error: String(e) });
     }
   };
 
+  // the parent of the current folder, or null when it is outside the
+  // library root (or the current folder is the root itself)
+  private parentWithinRoot = (): string | null => {
+    const { folder } = this.state;
+    const root = this.rootFolder;
+    if (!folder || !root) return null;
+    const trimmed = folder.replace(/\/+$/, "");
+    const idx = trimmed.lastIndexOf("/");
+    if (idx <= 0) return null;
+    const parent = trimmed.slice(0, idx);
+    const normRoot = root.replace(/\/+$/, "");
+    if (parent !== normRoot && !parent.startsWith(normRoot + "/")) return null;
+    return parent;
+  };
+
+  private goUp = async () => {
+    const parent = this.parentWithinRoot();
+    if (!parent) return;
+    await this.selectFolder(parent);
+  };
+
   private openEntry = async (name: string) => {
     const { folder } = this.state;
-    if (!folder || !isEbook(name)) return;
+    if (!folder) return;
+    // directories act as navigation: descend into them
+    const entry = this.rawEntries.find((e) => e.name === name);
+    if (entry?.isDirectory) {
+      await this.selectFolder(joinPath(folder, name));
+      return;
+    }
+    if (!isEbook(name)) return;
     this.setState({ loading: true, error: "" });
     try {
       const key = joinPath(folder, name);
@@ -221,6 +332,51 @@ class App extends Component<Record<string, never>, AppState> {
     });
   };
 
+  // folders first, then files by the active tri-state sort key
+  private applySorting = () => {
+    const { nameSort, dateSort } = this.state;
+    const byName = (a: FileEntry, b: FileEntry) => a.name.localeCompare(b.name);
+    const byDate = (a: FileEntry, b: FileEntry) => {
+      const at = a.mtime ? a.mtime.getTime() : 0;
+      const bt = b.mtime ? b.mtime.getTime() : 0;
+      return at - bt;
+    };
+    const sorted = [...this.rawEntries].sort((a, b) => {
+      const dirsFirst = Number(!!b.isDirectory) - Number(!!a.isDirectory);
+      if (dirsFirst !== 0) return dirsFirst;
+      if (nameSort === "asc") return byName(a, b);
+      if (nameSort === "desc") return byName(b, a);
+      if (dateSort === "asc") return byDate(a, b);
+      if (dateSort === "desc") return byDate(b, a);
+      return byName(a, b);
+    });
+    this.setState({ entries: sorted });
+  };
+
+  private cycleNameSort = () => {
+    const next =
+      this.state.nameSort === "off"
+        ? "asc"
+        : this.state.nameSort === "asc"
+          ? "desc"
+          : "off";
+    this.setState({ nameSort: next, dateSort: "off" });
+    void saveNameSort(next);
+    this.applySorting();
+  };
+
+  private cycleDateSort = () => {
+    const next =
+      this.state.dateSort === "off"
+        ? "asc"
+        : this.state.dateSort === "asc"
+          ? "desc"
+          : "off";
+    this.setState({ nameSort: "off", dateSort: next });
+    void saveDateSort(next);
+    this.applySorting();
+  };
+
   private handleRelocate = (detail: LocationDetail) => {
     this.setState({
       progress: Math.round((detail.fraction ?? 0) * 100),
@@ -247,6 +403,9 @@ class App extends Component<Record<string, never>, AppState> {
       toc,
       tocOpen,
       controlsOpen,
+      nameSort,
+      dateSort,
+      deepScan,
       flowMode,
       textScale,
       lineHeight,
@@ -312,7 +471,15 @@ class App extends Component<Record<string, never>, AppState> {
             folder={folder}
             entries={entries}
             loading={loading}
+            nameSort={nameSort}
+            dateSort={dateSort}
+            deepScan={deepScan}
             onPickFolder={() => void this.pickFolder()}
+            onCycleNameSort={this.cycleNameSort}
+            onCycleDateSort={this.cycleDateSort}
+            onToggleDeepScan={() => void this.toggleDeepScan()}
+            canGoUp={this.parentWithinRoot() != null}
+            onGoUp={() => void this.goUp()}
             onOpen={(name) => void this.openEntry(name)}
           />
         )}

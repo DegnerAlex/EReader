@@ -38,6 +38,8 @@
   --md-on-secondary-container: #1c1c1e;
   --md-error: #b3261e;
   --md-on-error: #ffffff;
+  // list icons: the softened accent, like the activated buttons
+  --md-tone-icon: color-mix(in srgb, var(--md-primary) 85%, var(--md-surface-container));
   --md-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
 
   // Bulma overrides

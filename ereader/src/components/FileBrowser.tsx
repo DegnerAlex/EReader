@@ -20,7 +20,13 @@ import {
   Navbar,
   Section,
 } from "react-bulma-components";
-import { FaFolder } from "react-icons/fa6";
+import {
+  FaArrowTurnUp,
+  FaCaretDown,
+  FaCaretUp,
+  FaFolder,
+  FaFolderTree,
+} from "react-icons/fa6";
 import { iconFor } from "./books";
 import "./FileBrowser.scss";
 
@@ -31,11 +37,21 @@ export interface FileEntry {
   mtime?: Date;
 }
 
+export type SortDir = "off" | "asc" | "desc";
+
 export interface FileBrowserProps {
   folder: string | null;
   entries: FileEntry[];
   loading: boolean;
+  nameSort: SortDir;
+  dateSort: SortDir;
+  deepScan: boolean;
   onPickFolder: () => void;
+  onCycleNameSort: () => void;
+  onCycleDateSort: () => void;
+  onToggleDeepScan: () => void;
+  canGoUp: boolean;
+  onGoUp: () => void;
   onOpen: (name: string) => void;
 }
 
@@ -57,7 +73,21 @@ const formatDate = (date: Date) =>
 
 export class FileBrowser extends Component<FileBrowserProps> {
   render() {
-    const { folder, entries, loading, onPickFolder, onOpen } = this.props;
+    const {
+      folder,
+      entries,
+      loading,
+      nameSort,
+      dateSort,
+      deepScan,
+      onPickFolder,
+      onCycleNameSort,
+      onCycleDateSort,
+      onToggleDeepScan,
+      canGoUp,
+      onGoUp,
+      onOpen,
+    } = this.props;
     return (
       <>
         <Navbar className="topbar">
@@ -79,6 +109,52 @@ export class FileBrowser extends Component<FileBrowserProps> {
             >
               {folder ?? "No folder selected"}
             </Navbar.Item>
+            <Navbar.Item renderAs="div" className="sort-slot">
+              <Button
+                size="small"
+                className={"sort-btn" + (nameSort !== "off" ? " is-primary" : "")}
+                title={
+                  nameSort === "off"
+                    ? "Sort by name"
+                    : nameSort === "asc"
+                      ? "Sorted by name, ascending"
+                      : "Sorted by name, descending"
+                }
+                onClick={onCycleNameSort}
+              >
+                Name
+                {nameSort === "asc" && <FaCaretUp />}
+                {nameSort === "desc" && <FaCaretDown />}
+              </Button>
+              <Button
+                size="small"
+                className={"sort-btn" + (dateSort !== "off" ? " is-primary" : "")}
+                title={
+                  dateSort === "off"
+                    ? "Sort by modification date"
+                    : dateSort === "asc"
+                      ? "Sorted by date, oldest first"
+                      : "Sorted by date, newest first"
+                }
+                onClick={onCycleDateSort}
+              >
+                Modified
+                {dateSort === "asc" && <FaCaretUp />}
+                {dateSort === "desc" && <FaCaretDown />}
+              </Button>
+              <Button
+                size="small"
+                className={"sort-btn" + (deepScan ? " is-primary" : "")}
+                title={
+                  deepScan
+                    ? "Recursive library view is on: showing every supported file in subfolders"
+                    : "Scan all subfolders and show every supported file"
+                }
+                onClick={onToggleDeepScan}
+              >
+                <FaFolderTree />
+              </Button>
+            </Navbar.Item>
             {loading && (
               <Navbar.Item renderAs="div" className="loading-note">
                 Loading…
@@ -90,6 +166,21 @@ export class FileBrowser extends Component<FileBrowserProps> {
         <main className="workspace">
           {folder ? (
             <div className="file-list">
+              {/* jump to the parent folder, hidden at the library root
+                  and in the recursive library view */}
+              {!deepScan && canGoUp && (
+                <div
+                  className="file-row parent-row"
+                  title="Go up one level"
+                  onClick={onGoUp}
+                >
+                  <span className="file-icon">
+                    <FaArrowTurnUp />
+                  </span>
+                  <span className="file-name">..</span>
+                  <span className="file-meta" />
+                </div>
+              )}
               {entries.map((entry) => (
                 <div
                   key={entry.name}
