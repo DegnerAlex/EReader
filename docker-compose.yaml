@@ -46,17 +46,10 @@ services:
       - DISPLAY=${DISPLAY:-:1}
       - XAUTHORITY=/root/.Xauthority
       - NVIDIA_VISIBLE_DEVICES=all
-      - NVIDIA_DRIVER_CAPABILITIES=compute,utility
+      - NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
       # linuxdeploy (AppImage bundler) is itself an AppImage and cannot mount
       # squashfs inside the container without FUSE.
       - APPIMAGE_EXTRACT_AND_RUN=1
-#    deploy:
-#      resources:
-#        reservations:
-#          devices:
-#            - driver: nvidia
-#              count: all
-#              capabilities: [ gpu ]
     volumes:
       - /etc/timezone:/etc/timezone:ro
       - /etc/localtime:/etc/localtime:ro
@@ -69,8 +62,12 @@ services:
       # Persistent cargo registry: gen/android references crates by absolute
       # registry paths, which must survive across `docker compose run` sessions.
       - cargo-registry:/root/.cargo/registry
+    # AMD GPU (Cezanne) on the host: Vulkan via RADV + OpenCL via Mesa
     devices:
       - /dev/fuse:/dev/fuse
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
 
     working_dir: /srv
     command: cargo tauri dev

@@ -56,38 +56,6 @@
   }
 }
 
-// mobile: the title sits in the middle of the free space between the toc
-// button and the gear, i.e. exactly on the line connecting them
-@media (max-width: 480px) {
-  .navbar.topbar {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-
-    .navbar-brand {
-      flex: none;
-    }
-
-    .book-title {
-      position: static;
-      transform: none;
-      flex: 0 1 auto;
-      min-width: 0;
-      max-width: none;
-      margin: 0 1.5rem;
-      text-align: center;
-    }
-
-    .gear-slot {
-      position: static;
-      transform: none;
-      flex: none;
-      right: auto;
-      top: auto;
-    }
-  }
-}
-
 // second toolbar row of the reader: text size + layout mode controls
 .topbar-row2 {
   position: relative;
@@ -95,7 +63,7 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  background: var(--md-surface-container);
+  background: var(--md-color-panel-top);
   border-bottom: 1px solid var(--md-outline-variant);
   padding: 0.35rem 1rem;
 }
@@ -147,7 +115,7 @@
   max-width: 85vw;
   overflow-y: auto;
   border-right: 1px solid var(--md-outline-variant);
-  background: var(--md-bg);
+  background: #ffffff;
   box-shadow: 4px 0 12px rgb(0 0 0 / 12%);
   padding: 0.75rem 1rem;
   // scrollbar on the left edge of the panel; content stays LTR
@@ -176,6 +144,13 @@
   // the window engine compensates scrollTop itself; the browser's
   // scroll anchoring would double-adjust and desync the window
   overflow-anchor: none;
+  // immersive reading: no side scrollbar (the footer progress bar
+  // shows the position)
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 foliate-view {
@@ -261,7 +236,7 @@ foliate-view {
   align-items: center;
   flex: none;
   position: relative;
-  background: var(--md-surface-container);
+  background: var(--md-color-panel-bottom);
   border-top: 1px solid var(--md-outline-variant);
   padding: 1rem;
 
@@ -279,9 +254,9 @@ foliate-view {
       // unfilled track: a gray slightly darker than the footer panel
       &::-webkit-progress-bar {
         background: color-mix(
-          in srgb,
-          var(--md-on-surface) 14%,
-          var(--md-surface-container)
+                in srgb,
+                var(--md-on-surface) 14%,
+                var(--md-surface-container)
         );
       }
 
@@ -312,3 +287,4 @@ foliate-view {
   }
 }
 
+@import "BookReader.mobile";

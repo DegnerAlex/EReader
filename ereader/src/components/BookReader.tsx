@@ -31,6 +31,7 @@ import type { FlatTocItem, TocItem } from "./books";
 import { flattenToc, textScaleCss } from "./books";
 import type { ReadingPosition } from "../settings";
 import { ReaderControls } from "./ReaderControls";
+import { isMobile } from "../storage";
 import "./BookReader.scss";
 
 // ── screen 2: book reader ──────────────────────────────────────────────────
@@ -207,8 +208,14 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
   private resolveBackground(background: string): string {
     const match = background.match(/^var\((--[\w-]+)\)$/);
     if (!match) return background;
+    // mobile only: the panel preset follows the tinted token so the
+    // reading area matches the Android system bars
+    const name =
+      isMobile() && match[1] === "--md-surface-container"
+        ? "--md-tinted-panel"
+        : match[1];
     return getComputedStyle(document.documentElement)
-      .getPropertyValue(match[1])
+      .getPropertyValue(name)
       .trim();
   }
 

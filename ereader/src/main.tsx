@@ -14,8 +14,13 @@
 
 import { render } from "preact";
 import App from "./App";
+import { isMobile } from "./storage";
 
 import "bulma/css/bulma.min.css";
 import "./App.scss";
+
+// mobile devices tint the panels toward the accent; desktop keeps the
+// neutral surfaces
+if (isMobile()) document.documentElement.classList.add("mobile");
 
 render(<App />, document.getElementById("root")!);

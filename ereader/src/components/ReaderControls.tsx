@@ -23,11 +23,11 @@ export interface ReaderControlsProps {
 
 // background presets: white (default), gray paper, yellowed paper
 const READING_BACKGROUNDS = [
-    {name: "White background", value: "#ffffff"},
+    {name: "White background", code: "white", value: "#ffffff"},
     // follows the top bar color in both color schemes
-    {name: "Panel color", value: "var(--md-surface-container)"},
-    {name: "Gray paper", value: "#e0e0dd"},
-    {name: "Yellowed paper", value: "#eae0c0"},
+    {name: "Panel color", code: "panel", value: "var(--md-surface-container)"},
+    {name: "Gray paper", code: "grayed", value: "#e0e0dd"},
+    {name: "Yellowed paper", code: "yellowed", value: "#eae0c0"},
 ];
 
 // presentation-only control strip: background presets, text size group,
@@ -47,7 +47,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
         return (
             <div className="reader-controls">
                 <div className="background-group">
-                    {READING_BACKGROUNDS.map(({name, value}) => (
+                    {READING_BACKGROUNDS.map(({name, code, value}) => (
                         <Button
                             key={value}
                             className="swatch-btn"
@@ -56,7 +56,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                         >
                             <FaFillDrip/>&nbsp;
                             <span
-                                className={"swatch" + (readingBackground === value ? " active" : "")}
+                                className={`swatch swatch-${code} ` + (readingBackground === value ? " active" : "")}
                                 style={{background: value}}
                             />
                         </Button>

@@ -19,13 +19,18 @@
 // properties, our components through --md-*.
 // This file holds the shared/global styles: tokens, app layout, buttons.
 // Component-specific styles live in <ComponentName>.scss files.
-
 :root {
   // Material design with neutral surfaces: the purple primary stays on
   // interactive elements only, backgrounds carry no color cast
   --md-bg: #fafafa;
   --md-surface: #ffffff;
   --md-surface-container: #f1f1f3;
+  --md-color-panel-top: #f1f1f3;
+  --md-color-panel-bottom: #ffffff;
+
+  // panels carry only a light accent tint so the app and the Android
+  // system bars read as one surface
+  --md-tinted-panel: color-mix(in srgb, var(--md-primary) 6%, var(--md-color-panel-top));
   --md-on-surface: #1c1c1e;
   --md-on-surface-variant: #5f5f64;
   --md-outline: #8a8a8f;
@@ -39,7 +44,7 @@
   --md-error: #b3261e;
   --md-on-error: #ffffff;
   // list icons: the softened accent, like the activated buttons
-  --md-tone-icon: color-mix(in srgb, var(--md-primary) 85%, var(--md-surface-container));
+  --md-tone-icon: color-mix(in srgb, var(--md-primary) 85%, var(--md-color-panel-top));
   --md-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
 
   // Bulma overrides
@@ -73,141 +78,5 @@
   -webkit-font-smoothing: antialiased;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    // Material You dark
-    --md-bg: #131316;
-    --md-surface: #1c1c1f;
-    --md-surface-container: #242428;
-    --md-on-surface: #e5e5e8;
-    --md-on-surface-variant: #b8b8bd;
-    --md-outline: #92929a;
-    --md-outline-variant: #3f3f45;
-    --md-primary: #d0bcff;
-    --md-on-primary: #381e72;
-    --md-primary-container: #4f378b;
-    --md-on-primary-container: #eaddff;
-    --md-secondary-container: #3c3c42;
-    --md-on-secondary-container: #e5e5e8;
-    --md-error: #f2b8b5;
-    --md-on-error: #601410;
-
-    --bulma-primary: #d0bcff;
-    --bulma-primary-invert: #381e72;
-    --bulma-link: #d0bcff;
-    --bulma-danger: #f2b8b5;
-    --bulma-danger-invert: #601410;
-  }
-}
-
-html,
-body,
-#root {
-  height: 100%;
-}
-
-// the app is a fixed-viewport layout: every scrollable region scrolls
-// internally, the window itself never scrolls
-html,
-body {
-  overflow: hidden;
-}
-
-.app {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  background: var(--md-bg);
-}
-
-.navbar.topbar {
-  position: relative;
-  flex: none;
-  background: var(--md-surface-container);
-  border-bottom: 1px solid var(--md-outline-variant);
-}
-
-.navbar.topbar,
-.topbar-row2 {
-  z-index: 20;
-}
-
-// ── Material-style buttons ─────────────────────────────────────────────────
-// default: tonal (secondary container, pill); .is-primary: state layer
-
-.app .button {
-  // Scoped under .app to outrank Bulma's .button even when HMR re-orders
-  // the stylesheets.
-  background-color: var(--md-secondary-container);
-  border-color: transparent;
-  color: var(--md-on-secondary-container);
-  border-radius: 999px;
-  box-shadow: none;
-  min-height: 2.25rem;
-  padding: 0.3rem 0.9rem;
-
-  &:hover {
-    background-color: color-mix(
-      in srgb,
-      var(--md-primary) 8%,
-      var(--md-secondary-container)
-    );
-    border-color: transparent;
-    color: var(--md-on-secondary-container);
-  }
-
-  &:active,
-  &.is-active {
-    background-color: color-mix(
-      in srgb,
-      var(--md-primary) 16%,
-      var(--md-secondary-container)
-    );
-    color: var(--md-on-secondary-container);
-  }
-
-  &:focus:not(:active) {
-    border-color: var(--md-primary);
-    box-shadow: 0 0 0 2px var(--md-primary);
-  }
-
-  &[disabled] {
-    opacity: 0.38;
-  }
-}
-
-.app .button.is-primary,
-.app .button.is-info {
-  // flat: the state is shown by a stronger state layer and accent text
-  background-color: color-mix(in srgb, var(--md-primary) 16%, transparent);
-  color: var(--md-primary);
-
-  &:hover {
-    background-color: color-mix(in srgb, var(--md-primary) 24%, transparent);
-    color: var(--md-primary);
-  }
-}
-
-// icon-only buttons: uniform square, matching the common button height
-.folder-btn,
-.back-btn,
-.nav-btn {
-  width: 2.25rem;
-  justify-content: center;
-}
-
-// primary navigation controls (folder, page-turn, back) are larger, but
-// every icon stays at the standard .button svg size
-.folder-btn,
-.back-btn,
-.reader-nav .nav-btn {
-  width: 2.75rem;
-  min-height: 2.75rem;
-}
-
-.app-error {
-  margin: 0 !important;
-  border-radius: 0;
-  flex: none;
-}
+@import "App.dark";
+@import "App.mobile";

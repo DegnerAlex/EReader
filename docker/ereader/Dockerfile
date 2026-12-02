@@ -54,6 +54,30 @@ RUN curl -sL https://deb.nodesource.com/setup_22.x | bash - && \
         apt-get install -y nodejs && \
         npm install --global --allow-scripts=pnpm pnpm
 
+# ── GPU acceleration for on-device LLM inference ───────────────────────────
+# Desktop: Vulkan serves NVIDIA/AMD/Intel with one backend (glslc compiles
+# llama.cpp's Vulkan shaders; mesa-vulkan-drivers covers AMD/Intel, NVIDIA
+# comes from the host driver via the nvidia container runtime).
+# Android: OpenCL headers are enough at build time — Adreno/Mali GPUs ship
+# their own libOpenCL on the device.
+RUN apt-get install -y \
+    libvulkan-dev \
+    vulkan-tools \
+    mesa-vulkan-drivers \
+    ocl-icd-libopencl1 \
+    opencl-headers \
+    clinfo \
+    mesa-opencl-icd
+
+# glslc ships only with the LunarG SDK; pull just the binaries
+RUN mkdir -p /opt/vulkansdk && \
+    curl -sL https://sdk.lunarg.com/sdk/download/latest/linux/vulkan-sdk.tar.gz \
+    | tar -xJ -C /opt/vulkansdk --wildcards "*/x86_64/bin/glslc" "*/x86_64/bin/vulkaninfo" && \
+    ln -sf /opt/vulkansdk/*/x86_64/bin/glslc /usr/local/bin/glslc && \
+    ln -sf /opt/vulkansdk/*/x86_64/bin/vulkaninfo /usr/local/bin/vulkaninfo && \
+    glslc --version
+
+
 # ── Android toolchain (Tauri 2 mobile builds) ───────────────────────────────
 # JDK 17 for Gradle, plus unzip for the SDK cmdline-tools archive.
 RUN apt-get install -y openjdk-17-jdk-headless unzip
