@@ -1,0 +1,438 @@
+# AGENTS.md
+
+Guidance for AI agents and humans working on **EReaderLLM**, a Tauri 2 e-reader
+with a Preact frontend and foliate-js reading engines.
+
+This file is the project-generic source of truth. The app README is the
+upstream Tauri template and is not maintained; prefer this file and
+`ereader/tests/README.md`.
+
+---
+
+## 1. What the app is
+
+- **Desktop:** Linux (WebKitGTK via Tauri), window 600×800 by default.
+- **Mobile:** Android (SAF/scoped-storage folder access, edge-to-edge).
+- **Formats:** EPUB, MOBI, AZW3, AZW, FB2, FBZ, CBZ.
+- **PDF is not supported.** Do not add PDF UI or PDF tests. The
+  `patches/foliate-js@0.0.0.patch` touches foliate's `pdf.js`, but the app
+  never advertises PDFs; the file icon case for `pdf` is legacy.
+- **Reading modes:**
+  - *seamless* (default): the whole book is one continuous scroll flow;
+  - *paginated*: foliate's paginator, one section at a time.
+  - Fixed-layout (`rendition.layout === "pre-paginated"`) books always use the
+    paginator, regardless of the selected flow mode.
+
+### Stack
+
+| Layer | Choice |
+| --- | --- |
+| Shell | Tauri 2, Rust |
+| UI | Preact + `preact/compat`, Bulma 1.x via `react-bulma-components` |
+| Icons | `react-icons/fa6` |
+| Styles | SCSS, one `<ComponentName>.scss` per component |
+| Reading | `foliate-js` (GitHub dependency, patched through pnpm) |
+| Persistence | `tauri-plugin-store` (`settings.json`) |
+| Mobile storage | `tauri-plugin-scoped-storage` (SAF) |
+| Tests | Playwright, headless, mocked Tauri backend |
+
+---
+
+## 2. Repository layout
+
+```
+.
+├── docker-compose.yaml             dev desktop + frontend services
+├── docker-compose.nvidia.yaml      optional NVIDIA GPU override
+├── Makefile                        Android init/release targets
+├── docker/
+│   ├── ereader/Dockerfile          Tauri dev image (Rust, Android SDK/NDK)
+│   └── frontend/Dockerfile         Node/pnpm frontend image
+└── ereader/
+    ├── src/
+    │   ├── App.tsx                 app shell: browser <-> reader, settings
+    │   ├── main.tsx                mounts App, adds .mobile on Android/iOS
+    │   ├── settings.ts             all tauri-plugin-store keys
+    │   ├── storage.ts              mobile SAF wrappers + isMobile()
+    │   ├── App.scss                M3 tokens, global layout
+    │   ├── App.dark.scss           dark palette
+    │   ├── App.mobile.scss         mobile palette + breakpoints
+    │   └── components/
+    │       ├── FileBrowser.tsx     library list, sorting, navigation
+    │       ├── FileBrowser.scss / .mobile.scss
+    │       ├── ReaderControls.tsx  flow toggle, typography, background
+    │       ├── ReaderControls.scss
+    │       ├── BookReader.tsx      reader shell: parse book, choose engine, chrome
+    │       ├── BookReader.scss / .mobile.scss
+    │       ├── BookReader/
+    │       │   ├── SeamlessReader.tsx   continuous scroll engine
+    │       │   ├── PaginatedReader.tsx  foliate paginator wrapper
+    │       │   ├── section-dom.ts       section HTML -> DOM + BookSection type
+    │       │   ├── flow-metrics.ts      pure fraction/locate/section math
+    │       │   └── background.ts        reading background resolver
+    │       └── books.tsx           extensions, icons, TOC flatten, textScaleCss
+    ├── src-tauri/
+    │   ├── src/lib.rs              plugins registration
+    │   ├── capabilities/default.json
+    │   ├── tauri.conf.json         identifier me.ergofox.ereader
+    │   ├── gen/android/            committed, hand-patched Android project
+    │   ├── keystore.jks            gitignored — BACK THIS UP
+    │   └── keystore.properties     gitignored — BACK THIS UP
+    ├── tests/
+    │   ├── README.md               how to run the frontend tests
+    │   └── e2e/                    Playwright suite + shared harness
+    ├── patches/foliate-js@0.0.0.patch
+    ├── package.json                scripts + devDependencies
+    └── pnpm-workspace.yaml         patchedDependencies for foliate-js
+```
+
+---
+
+## 3. Commands
+
+All frontend commands run inside the `frontend` container with the repo
+mounted at `/srv`. `--user root` is used because `node_modules`/`dist` may be
+owned by the host user.
+
+| Task | Command |
+| --- | --- |
+| Dev app | `docker compose up` (Tauri window + Vite) |
+| Restart Tauri | `docker compose restart ereader` |
+| Typecheck | `docker compose run --rm --no-deps --user root frontend sh -c "cd /srv && npx tsc --noEmit"` |
+| Build | `docker compose run --rm --no-deps --user root frontend sh -c "cd /srv && pnpm build"` |
+| Frontend tests | `pnpm build` then `pnpm test:e2e` (see §9) |
+| Single test | `BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/<name>.mjs` |
+| Rust check | `docker compose run --rm --no-deps ereader cargo check` |
+| Android release | `make android-release` |
+
+Notes:
+
+- `pnpm build` is `tsc && vite build`; a type error blocks the build.
+- The `frontend` service runs Vite on **1422** (`npm run dev -- --port 1422`).
+  `tauri.conf.json` uses `devUrl: http://localhost:1420` and
+  `beforeDevCommand: pnpm dev`, so the Tauri container starts its own Vite on
+  **1420** (Vite config port). Both ports exist in the current setup; do not
+  "fix" one without checking which process serves the window.
+- After SCSS/TSX changes, reload the window (Ctrl+R) or
+  `docker compose restart ereader`. HMR alone is not reliable for the Tauri
+  webview.
+- `docker compose run` may print warnings about orphaned `run-*` containers;
+  they are harmless.
+
+---
+
+## 4. Frontend architecture
+
+### App shell (`src/App.tsx`)
+
+Single class component holding all screen state. There are no hooks; the
+project uses `preact/compat` and class components throughout.
+
+Key state:
+
+```
+folder, folderName, entries, session, toc, tocOpen, controlsOpen,
+progress, flowMode, textScale, lineHeight, readingBackground,
+savedPosition, loading, error, nameSort, dateSort, deepScan
+```
+
+Behaviour:
+
+- `session !== null` renders `BookReader`; otherwise `FileBrowser`.
+- Opening a book:
+  - desktop key = absolute path (`/books/name.epub`);
+  - mobile key = `<rootFolderId>/<relative path>`;
+  - reads the saved position from the store, reads the file bytes, then sets
+    `session`.
+- `handleRelocate` updates the footer percent and debounces the position save
+  (1500 ms). `closeBook` saves immediately.
+- Moving between folders must never change the picked library root. Only
+  `pickFolder` writes `folder` on desktop; mobile mirrors the SAF handle into
+  `folderHandle`.
+- Deep scan = queue-based recursive walk of the tree, eBooks only.
+- Sorting is tri-state: `off -> asc -> desc`; name and date sorts are
+  mutually exclusive; folders always come first.
+
+### Reader shell (`src/components/BookReader.tsx`)
+
+Owns only the chrome and the engine choice:
+
+- Parses the book once with foliate's `makeBook(new File(...))`.
+- `paginated = fixedLayout || flowMode === "paginated"`.
+- Renders exactly one engine:
+  - `<SeamlessReader ... />` or `<PaginatedReader ... />`.
+- Keeps `fraction` from the last `onRelocate` and passes it as
+  `initialFraction` when an engine mounts. Engine switch is
+  unmount/mount, not an in-place reconfiguration.
+- Exposes `ReaderEngineHandle` (`go(direction)`, `goTo(href)`) from the active
+  engine for keyboard, TOC and footer commands.
+- Keyboard: `Escape` closes the book, `ArrowLeft/ArrowRight` call `go(-1|1)`.
+- TOC is a floating, content-sized overlay; clicking content closes it.
+
+### Seamless engine (`BookReader/SeamlessReader.tsx`)
+
+The default reading engine. Hard-won details — do not simplify them:
+
+- The DOM contains one contiguous range `[first..last]` of sections inside
+  `.book-flow`. Sections are appended below or prepended above with **exact**
+  `scrollTop` compensation. No height estimates, placeholders or virtualization
+  gaps.
+- Far-above sections are pruned with an exact subtraction of their height.
+- The scroll container is `.reader-container`; `.book-flow` carries font size,
+  line height and reading background.
+- `wheel` is handled manually (`scrollTop += dy`, `passive: false`) because the
+  embedded WebKitGTK does not scroll inner containers on touchpad wheel
+  deltas. The programmatic path works on all platforms.
+- Self-initiated `scrollTop` writes are suppressed for ~150 ms
+  (`lastSelfWrite`), and maintenance is skipped for ~200 ms, to avoid
+  re-entrant scroll handling. A 300 ms interval extends backward/forward and
+  prunes while a touch gesture is active.
+- Restore only happens while `container.scrollTop === 0`, so a user who starts
+  scrolling before the seed completes is not yanked back.
+- Position restore seeds the range around the target with ascending appends
+  (`target-1`, `target`, `target+1`), then applies the exact offset.
+- TOC jump resets the contiguous range around the target and clears the flow.
+- `onRelocate` reports `fraction`, `cfi`, `sectionIndex`, chapter/TOC info.
+
+### Paginated engine (`BookReader/PaginatedReader.tsx`)
+
+- Wraps `<foliate-view>` and registers it via `import "foliate-js/view.js"`.
+- `flowMode: "paginated"` or fixed-layout books use this engine. MOBI-like
+  books (`parsed.mobi`) are never treated as fixed-layout, even if the parser
+  reports `pre-paginated`.
+- Injects `textScaleCss(...)` plus the reading background through the
+  renderer's `setStyles()` so text size/line height/font match seamless mode.
+- Wheel over the book iframe turns pages: accumulate delta, threshold 80,
+  cooldown 150 ms.
+- **Position carry-over:** snapshot `this.fraction` into a local
+  `carryFraction` **before** `view.init()`. `init()` emits `relocate`
+  immediately, and the listener overwrites `this.fraction`; using the field
+  afterwards would restore to 0. Then:
+  - `init({lastLocation: savedCfi})` when a CFI exists;
+  - otherwise `init({showTextStart: !hasSessionFraction})`;
+  - `goToFraction(carryFraction)` for an engine switch, or the saved fraction
+    for a fresh open.
+- `initialFraction` is only read at mount. Do not expect prop updates to
+  re-restore position; engines only update typography on update.
+
+### Helpers
+
+- `section-dom.ts`: sanitizes section HTML, namespaces ids/links, builds
+  `.seamless-section` wrappers and exposes the `BookSection` type.
+- `flow-metrics.ts`: pure math for fraction ↔ section/offset. Keep it pure and
+  testable.
+- `background.ts`: `resolveBackground()` handles the mobile tinted background.
+- `books.tsx`: `EBOOK_EXTENSIONS` (epub, mobi, azw3, azw, fb2, fbz, cbz),
+  `isEbook`, `iconFor`, `flattenToc`, `joinPath`, `textScaleCss`.
+
+### Mobile storage (`src/storage.ts`)
+
+- `isMobile()` checks the user agent for Android/iPhone/iPad; `main.tsx` adds
+  `html.mobile`.
+- Desktop uses `@tauri-apps/plugin-dialog` + `@tauri-apps/plugin-fs` with plain
+  paths.
+- Mobile uses `plugin:scoped-storage|*` (`pick_folder`, `read_dir`,
+  `read_file`, `forget_folder`). `read_file` returns `{data: number[]}`; it is
+  converted to a real `Uint8Array` because foliate needs bytes.
+
+---
+
+## 5. Persistence
+
+`src/settings.ts` is the only place that touches the store. `LazyStore`
+backed by `settings.json` in the app data dir.
+
+| Key | Meaning |
+| --- | --- |
+| `folder` | desktop library root (absolute path) |
+| `folderHandle` | mobile SAF root `{id, name}` |
+| `textScale` | font scale, default 1 |
+| `lineHeight` | default 1.6 |
+| `readingBackground` | content background, default `#ffffff` |
+| `tocOpen` | TOC panel visibility |
+| `nameSort`, `dateSort` | `off` / `asc` / `desc` |
+| `deepScan` | recursive library scan |
+| `reading:<key>` | per-book `{cfi?, fraction?}` |
+
+`flowMode` is session state only and is not persisted.
+
+Deleting `settings.json` loses the folder, positions and all preferences. Do
+not do it casually; the user has lost saved state this way before.
+
+---
+
+## 6. UI and design rules
+
+- Material Design 3 with **neutral surfaces**. Primary purple (`#6750a4`,
+  dark `#d0bcff`) only on interactive elements, never as a large background.
+- All colours go through semantic `--md-*` / `--bulma-*` tokens in
+  `App.scss`, `App.dark.scss`, `App.mobile.scss`. Do not hard-code colours in
+  components.
+- Mobile panels must match the Android system bars:
+  `--md-color-panel-top` / `--md-color-panel-bottom` are tinted on mobile
+  (`#fef7ff` / `#fefefe`) and neutral on desktop. These tokens were removed
+  once by accident and had to be restored; keep them.
+- Mobile styling must cover **both** orientations:
+  - portrait: `@media (orientation: portrait) and (max-width: 500px)`
+  - landscape: `@media (orientation: landscape) and (max-height: 500px)`
+- Panels are compact on mobile; avoid oversized paddings.
+- UI text is English. Dates in the file list are numeric:
+  `YYYY.MM.DD HH:MM`.
+- SCSS uses `@use "..." as *`, never `@import`. Because `@use` changes
+  specificity, global overrides often need `html:root` or `html .selector`.
+- One `<ComponentName>.scss` per component; shared/global rules stay in
+  `App.scss`. Mobile overrides live in `<ComponentName>.mobile.scss`.
+- Keep semantic token names when deduplicating. Remove dead rules rather than
+  leaving both old and new spellings.
+
+---
+
+## 7. Code conventions
+
+- Class components with `preact/compat`; no hooks.
+- Every source file starts with the Apache 2.0 header:
+  `Copyright 2026 Alex Degner (alex@ergofox.me)`.
+  This applies to `.ts`, `.tsx`, `.scss`, `.rs`, Kotlin, Dockerfiles,
+  `Makefile`, compose files and `build.rs`. New files need it too.
+- TypeScript is strict with `noUnusedLocals` and `noUnusedParameters`.
+- Import types with `import type`. `FoliateBook` is intentionally `any`
+  (foliate has no types); keep the eslint suppression if used.
+- Do not add PDF support, PDF-specific UI or PDF tests.
+- Do not replace exact flow math with estimates ("close enough" causes
+  jumping).
+- Avoid `document.execCommand`/legacy APIs; foliate already handles
+  selection and navigation.
+
+### Adding a Tauri plugin
+
+1. Add the Rust dependency in `src-tauri/Cargo.toml` and register it in
+   `src-tauri/src/lib.rs`.
+2. Add its permission to `src-tauri/capabilities/default.json`.
+3. Add the JS package in `ereader/package.json` and `pnpm install`.
+4. Keep the desktop/mobile split in `storage.ts` if the plugin is mobile-only.
+
+---
+
+## 8. Docker / environment
+
+- `docker compose up` starts:
+  - `frontend`: Node 22 + pnpm, repo at `/srv`, Vite on 1422, host network;
+  - `ereader`: Tauri dev, repo at `/srv`, host network, Wayland/X11 sockets,
+    `/dev/dri` (AMD/Intel) or the NVIDIA override, `~/Books` mounted at
+    `/srv/Books`, persistent cargo registry volume.
+- `docker-compose.nvidia.yaml` is only for NVIDIA hosts with the container
+  toolkit; AMD/Intel hosts should skip it (`/dev/dri` already covers
+  Vulkan/OpenCL).
+- Builds inside the container sometimes need `--user root`; artifacts may end
+  up root-owned.
+- The Android project assumes XWayland for WebKitGTK drag & drop
+  (`GDK_BACKEND=x11`).
+
+---
+
+## 9. Frontend tests
+
+The suite lives in `ereader/tests/e2e/`. It runs against the **built** app and
+mocks the Tauri backend in-page, so no display server or Rust build is needed.
+See `ereader/tests/README.md` for details.
+
+```sh
+pnpm build
+pnpm exec playwright install chromium webkit   # once
+pnpm test:e2e
+```
+
+- Tests: `nav-check`, `splash-check`, `scroll-check`, `deep-walk`,
+  `position-persist`, `refactor-check` (WebKit + Chromium).
+- Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
+  `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
+- Environment: `BASE_URL`, `BROWSER`, `BOOKS_DIR`, `DIST_DIR`, `PORT`,
+  `PLAYWRIGHT_BROWSERS_PATH`.
+- The suite needs the sample book
+  `Books/Lee_Child_-Jack_Reacher_01_-_Killing_Floor_v5_0.epub`.
+- Screenshots go to `tests/e2e/artifacts/` (gitignored).
+- Paginated assertions use foliate's `renderer.page`, `renderer.pages` and
+  section index, **not** the footer percent: the footer rounds to whole
+  numbers, so the first page is 0% and one page is ~0.2%.
+- When fixing a bug, add or adjust a test. The refactor test caught a real
+  position-carry-over regression that manual checks missed.
+
+### Known test noise (not failures)
+
+- `documentElement is null` from foliate's paginator during teardown: a
+  pending `fonts.ready` callback expands an already-removed iframe.
+  `refactor-check` filters it.
+- Chromium font CORS warnings from `res:///Data/fonts/...` are desktop font
+  paths and are harmless headless.
+- `deep-walk` intentionally checks monotonic progress, not `scrollTop`: a
+  temporary scroll stall at a prune boundary is expected.
+
+---
+
+## 10. Android
+
+- Identifier: `me.ergofox.ereader`; `minSdk 24`, `targetSdk 37`.
+- `src-tauri/gen/android/` is committed and **hand-patched**:
+  - release signing in `app/build.gradle.kts` reads
+    `src-tauri/keystore.properties`;
+  - launcher icons are custom;
+  - `MainActivity.kt` applies edge-to-edge system-bar insets and forwards the
+    hardware back button to `window.__androidBackHandler`.
+- `make android-init` regenerates the project and would discard these patches.
+  Run it only on a fresh checkout that has no `gen/android/`.
+- `make android-release` builds `--target aarch64 --target armv7`.
+- Builds can OOM (exit 137). Build one target at a time and/or set
+  `GRADLE_OPTS=-Xmx2g`.
+- The APK is written to:
+  `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
+  (or per-ABI directories).
+- Back up `src-tauri/keystore.jks` and `src-tauri/keystore.properties`; both
+  are gitignored and required for release updates.
+
+---
+
+## 11. Gotchas and known issues
+
+- **Paginator position carry-over:** see §4. `init()` overwrites the fraction;
+  snapshot before calling it.
+- **Paginator teardown:** the `documentElement` exception is noise after the
+  view is removed. Do not chase it as a pagination bug.
+- **Paginator readiness:** `renderer.pages`/`renderer.page` can throw before
+  the view is ready; guards must wrap them in `try/catch`.
+- **Engine switch:** `initialFraction` is read only at mount. To switch
+  engines, unmount and mount; do not try to mutate the current engine's mode.
+- **Seamless flow:** never append above without compensation, never prepend
+  below, never prune without subtracting the removed height. A single wrong
+  write causes a visible jump.
+- **Wheel:** the manual handler is a workaround, not redundant code. Removing
+  it breaks touchpad scrolling on WebKitGTK.
+- **Mobile `read_file`:** the plugin returns `number[]`; convert to
+  `Uint8Array`.
+- **Settings:** never delete `settings.json` during testing; use the mock
+  store in tests instead.
+- **Foliate patch:** `pnpm-workspace.yaml` applies
+  `patches/foliate-js@0.0.0.patch`; it only changes PDF paths/spreads. Keep it
+  even though PDF is unsupported, because the dependency is shared.
+- **Ports:** 1420 (Tauri/Vite config) vs 1422 (frontend compose service).
+- **Root ownership:** files created by container builds may be root-owned; use
+  `--user root` consistently for build/typecheck commands.
+- **No commits of:** `node_modules`, `dist`, `target`, test artifacts,
+  keystore files, `settings.json`.
+
+---
+
+## 12. Definition of done
+
+Before reporting a change as complete:
+
+1. `npx tsc --noEmit` is clean.
+2. `pnpm build` succeeds.
+3. Relevant Playwright tests pass (`pnpm test:e2e` for reader/UI changes).
+4. The app was reloaded/restarted and the change was checked visually.
+5. New source files (`.ts`, `.tsx`, `.scss`, `.rs`, Kotlin, Dockerfiles,
+   `Makefile`, compose) have the Apache header; SCSS follows the
+   per-component and mobile-breakpoint rules.
+6. No PDF support was added.
+7. Persistence keys were not renamed or dropped without a migration.
+8. `git status` contains only intended files; do not commit build output,
+   keystores or screenshots.
