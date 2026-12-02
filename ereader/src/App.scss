@@ -19,41 +19,38 @@
 // properties, our components through --md-*.
 // This file holds the shared/global styles: tokens, app layout, buttons.
 // Component-specific styles live in <ComponentName>.scss files.
+@use "App.dark" as *;
+@use "App.mobile" as *;
+
 :root {
   // Material design with neutral surfaces: the purple primary stays on
   // interactive elements only, backgrounds carry no color cast
   --md-bg: #fafafa;
   --md-surface: #ffffff;
   --md-surface-container: #f1f1f3;
+  // panel colors: the desktop values match the surface tokens; the mobile
+  // palette overrides them in App.mobile.scss
   --md-color-panel-top: #f1f1f3;
   --md-color-panel-bottom: #ffffff;
 
   // panels carry only a light accent tint so the app and the Android
-  // system bars read as one surface
-  --md-tinted-panel: color-mix(in srgb, var(--md-primary) 6%, var(--md-color-panel-top));
+  // system bars read as one surface (mobile only)
+  --md-tinted-panel: color-mix(in srgb, var(--md-primary) 6%, var(--md-surface-container));
   --md-on-surface: #1c1c1e;
   --md-on-surface-variant: #5f5f64;
   --md-outline: #8a8a8f;
   --md-outline-variant: #e1e1e4;
   --md-primary: #6750a4;
-  --md-on-primary: #ffffff;
-  --md-primary-container: #eaddff;
-  --md-on-primary-container: #21005d;
   --md-secondary-container: #e4e3e7;
-  --md-on-secondary-container: #1c1c1e;
-  --md-error: #b3261e;
-  --md-on-error: #ffffff;
+  --md-on-secondary-container: var(--md-on-surface);
   // list icons: the softened accent, like the activated buttons
-  --md-tone-icon: color-mix(in srgb, var(--md-primary) 85%, var(--md-color-panel-top));
-  --md-elev-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px 1px rgba(0, 0, 0, 0.15);
+  --md-tone-icon: color-mix(in srgb, var(--md-primary) 85%, var(--md-surface-container));
 
   // Bulma overrides
   --bulma-family-sans-serif: Roboto, "Noto Sans", "Segoe UI", Arial, sans-serif;
-  --bulma-primary: #6750a4;
+  --bulma-primary: var(--md-primary);
   --bulma-primary-invert: #ffffff;
-  --bulma-info: #00796b;
-  --bulma-info-invert: #ffffff;
-  --bulma-link: #6750a4;
+  --bulma-link: var(--md-primary);
   --bulma-danger: #b3261e;
   --bulma-danger-invert: #ffffff;
   --bulma-scheme-main: var(--md-bg);
@@ -69,7 +66,7 @@
   --bulma-control-radius: 999px;
   --bulma-control-radius-small: 999px;
 
-  font-family: Roboto, "Noto Sans", "Segoe UI", Arial, sans-serif;
+  font-family: var(--bulma-family-sans-serif);
   font-size: 16px;
   line-height: 1.5;
   color: var(--md-on-surface);
@@ -78,5 +75,4 @@
   -webkit-font-smoothing: antialiased;
 }
 
-@import "App.dark";
-@import "App.mobile";
+

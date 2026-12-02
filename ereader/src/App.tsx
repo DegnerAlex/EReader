@@ -236,8 +236,7 @@ class App extends Component<Record<string, never>, AppState> {
               size: info.size,
               mtime: info.mtime ?? undefined,
             };
-          } catch (e) {
-            console.error("[stat failed]", entry.name, String(e));
+          } catch {
             return { ...entry };
           }
         }),
@@ -450,7 +449,6 @@ class App extends Component<Record<string, never>, AppState> {
         } else {
           data = await readFile(key);
         }
-        console.log("[openEntry] data:", (data as any).constructor?.name, (data as any).length, Array.from((data as any).slice(0, 8)));
       } catch (err) {
         throw new Error("readFile: " + String(err));
       }

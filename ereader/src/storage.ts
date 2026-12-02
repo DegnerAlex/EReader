@@ -37,16 +37,6 @@ export interface ScopedDirEntry {
   lastModified: number | null;
 }
 
-export interface ScopedFileStat {
-  name: string;
-  path: string;
-  isFile: boolean;
-  isDir: boolean;
-  size: number | null;
-  mimeType: string | null;
-  lastModified: number | null;
-}
-
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const call = <T>(command: string, args?: Record<string, unknown>): Promise<T> =>
   invoke<T>(`plugin:scoped-storage|${command}`, args);
@@ -66,9 +56,6 @@ export async function pickFolder(): Promise<FolderHandle | null> {
 
 export const forgetFolder = (folderId: string): Promise<void> =>
   call<void>("forget_folder", { folderId });
-
-export const listFolders = (): Promise<FolderHandle[]> =>
-  call<FolderHandle[]>("list_folders");
 
 // most plugin commands take a single `req` payload holding the
 // request struct (camelCase)
@@ -92,9 +79,3 @@ export const scopedReadFile = (
       r.data instanceof Uint8Array ? r.data : new Uint8Array(r.data);
     return bytes;
   });
-
-export const scopedStat = (
-  folderId: string,
-  path: string,
-): Promise<ScopedFileStat> =>
-  call<ScopedFileStat>("stat", { req: { folderId, path } });

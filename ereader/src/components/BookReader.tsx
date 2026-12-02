@@ -102,7 +102,6 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
   fraction = 0;
 
   // late-bound engine internals, used by TOC navigation
-  ensureWindow: (center: number) => void = () => {};
   jumpSeamless: (index: number, frag: string | null) => void = () => {};
   contentTop: (el: HTMLElement) => number = () => 0;
 

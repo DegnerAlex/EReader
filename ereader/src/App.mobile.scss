@@ -14,12 +14,26 @@
  * limitations under the License.
  */
 
+// phones in portrait: width up to 500px
 @media (orientation: portrait) and (max-width: 500px) {
-  :root {
-    --md-color-panel-top: #FEF7FF;
-    --md-color-panel-bottom: #FEFEFE;
-    --md-surface-container: color-mix(in srgb, var(--md-color-panel-top) 56%, var(--md-color-panel-bottom));
-    --md-surface: color-mix(in srgb, var(--md-color-panel-top) 36%, var(--md-color-panel-bottom));
+  html:root {
+    // the mobile palette, expressed directly through the surface tokens
+    --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
+    --md-surface: color-mix(in srgb, #fef7ff 36%, #fefefe);
+    // the top bar / bottom panel colors, as before the tint experiment
+    --md-color-panel-top: #fef7ff;
+    --md-color-panel-bottom: #fefefe;
+  }
+}
+
+// phones in landscape: height up to 500px (tablets stay on the desktop
+// palette)
+@media (orientation: landscape) and (max-height: 500px) {
+  html:root {
+    --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
+    --md-surface: color-mix(in srgb, #fef7ff 36%, #fefefe);
+    --md-color-panel-top: #fef7ff;
+    --md-color-panel-bottom: #fefefe;
   }
 }
 

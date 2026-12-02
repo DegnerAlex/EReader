@@ -69,9 +69,11 @@ const formatSize = (bytes: number) => {
   return `${rounded} ${units[unit]}`;
 };
 
+// numeric date, no words: 2026.12.02 14:07
 const formatDate = (date: Date) =>
-  `${date.toLocaleDateString(undefined, { day: "2-digit", month: "short" })} ` +
-  date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}.` +
+  `${String(date.getDate()).padStart(2, "0")} ` +
+  `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
 export class FileBrowser extends Component<FileBrowserProps> {
   render() {

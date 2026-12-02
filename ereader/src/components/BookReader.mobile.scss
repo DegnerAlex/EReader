@@ -14,10 +14,13 @@
  * limitations under the License.
  */
 
-// mobile: the title sits in the middle of the free space between the toc
-// button and the gear, i.e. exactly on the line connecting them
-@media (max-width: 500px) {
-  .navbar.topbar {
+// mobile phones, both orientations (portrait: width up to 500px,
+// landscape: height up to 500px): the title sits in the middle of the
+// free space between the toc button and the gear, i.e. exactly on the
+// line connecting them
+@media (orientation: portrait) and (max-width: 500px),
+  (orientation: landscape) and (max-height: 500px) {
+  html .navbar.topbar {
     display: flex;
     align-items: center;
     gap: 0.5rem;

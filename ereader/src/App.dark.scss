@@ -21,28 +21,25 @@
 // Component-specific styles live in <ComponentName>.scss files.
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  html:root {
     // Material You dark
     --md-bg: #131316;
     --md-surface: #1c1c1f;
     --md-surface-container: #242428;
-    --md-tinted-panel: color-mix(in srgb, var(--md-primary) 8%, var(--md-color-panel-top));
+    --md-color-panel-top: #242428;
+    --md-color-panel-bottom: #1c1c1f;
+    --md-tinted-panel: color-mix(in srgb, var(--md-primary) 8%, var(--md-surface-container));
     --md-on-surface: #e5e5e8;
     --md-on-surface-variant: #b8b8bd;
     --md-outline: #92929a;
     --md-outline-variant: #3f3f45;
     --md-primary: #d0bcff;
-    --md-on-primary: #381e72;
-    --md-primary-container: #4f378b;
-    --md-on-primary-container: #eaddff;
     --md-secondary-container: #3c3c42;
-    --md-on-secondary-container: #e5e5e8;
-    --md-error: #f2b8b5;
-    --md-on-error: #601410;
+    --md-on-secondary-container: var(--md-on-surface);
 
-    --bulma-primary: #d0bcff;
+    --bulma-primary: var(--md-primary);
     --bulma-primary-invert: #381e72;
-    --bulma-link: #d0bcff;
+    --bulma-link: var(--md-primary);
     --bulma-danger: #f2b8b5;
     --bulma-danger-invert: #601410;
   }
@@ -69,17 +66,19 @@ body {
   background: var(--md-bg);
 }
 
-// mobile only: panels carry a light accent tint; the panels themselves
-// stretch over the Android system bars (insets arrive as CSS variables
-// from the native side), so the bars and the panels match exactly
+// mobile only: the original top-bar / footer panel colors
 html.mobile .navbar.topbar {
-  background: var(--md-tinted-panel);
+  background: var(--md-color-panel-top);
+}
+
+html.mobile .reader-footer {
+  background: var(--md-color-panel-bottom);
 }
 
 .navbar.topbar {
   position: relative;
   flex: none;
-  background: var(--md-color-panel-top);
+  background: var(--md-surface-container);
   border-bottom: 1px solid var(--md-outline-variant);
 }
 
@@ -146,17 +145,15 @@ html.mobile .navbar.topbar {
 
 // icon-only buttons: uniform square, matching the common button height
 .folder-btn,
-.back-btn,
-.nav-btn {
+.back-btn {
   width: 2.25rem;
   justify-content: center;
 }
 
-// primary navigation controls (folder, page-turn, back) are larger, but
-// every icon stays at the standard .button svg size
+// primary navigation controls (folder, back) are larger, but every icon
+// stays at the standard .button svg size
 .folder-btn,
-.back-btn,
-.reader-nav .nav-btn {
+.back-btn {
   width: 2.75rem;
   min-height: 2.75rem;
 }

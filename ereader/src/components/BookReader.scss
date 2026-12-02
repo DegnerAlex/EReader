@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@use "BookReader.mobile";
+
 // ── book reader screen ─────────────────────────────────────────────────────
 
 // the reader top bar has no bottom border: the separator is drawn by the
@@ -63,7 +65,7 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  background: var(--md-color-panel-top);
+  background: var(--md-surface-container);
   border-bottom: 1px solid var(--md-outline-variant);
   padding: 0.35rem 1rem;
 }
@@ -236,7 +238,7 @@ foliate-view {
   align-items: center;
   flex: none;
   position: relative;
-  background: var(--md-color-panel-bottom);
+  background: var(--md-surface);
   border-top: 1px solid var(--md-outline-variant);
   padding: 1rem;
 
@@ -286,5 +288,3 @@ foliate-view {
     }
   }
 }
-
-@import "BookReader.mobile";
