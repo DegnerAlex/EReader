@@ -56,6 +56,37 @@
   }
 }
 
+// mobile: the title sits in the middle of the free space between the toc
+// button and the gear, i.e. exactly on the line connecting them
+@media (max-width: 480px) {
+  .navbar.topbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    .navbar-brand {
+      flex: none;
+    }
+
+    .book-title {
+      position: static;
+      transform: none;
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: none;
+      text-align: center;
+    }
+
+    .gear-slot {
+      position: static;
+      transform: none;
+      flex: none;
+      right: auto;
+      top: auto;
+    }
+  }
+}
+
 // second toolbar row of the reader: text size + layout mode controls
 .topbar-row2 {
   position: relative;
@@ -97,13 +128,24 @@
   z-index: 1;
 }
 
+.reader {
+  position: relative;
+}
+
+// the table of contents floats above the content instead of taking
+// layout space away from it
 .toc-panel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 5;
   width: 300px;
-  flex: none;
-  align-self: stretch;
+  max-width: 85vw;
   overflow-y: auto;
   border-right: 1px solid var(--md-outline-variant);
   background: var(--md-bg);
+  box-shadow: 4px 0 12px rgb(0 0 0 / 12%);
   padding: 0.75rem 0;
 }
 
@@ -259,3 +301,4 @@ foliate-view {
     }
   }
 }
+

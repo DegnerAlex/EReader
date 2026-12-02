@@ -25,6 +25,9 @@ serde_json = "1"
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-fs = "2.7.1"
 tauri-plugin-store = "2.5.1"
+# mobile (Android SAF / iOS): user-approved folder access — pick_folder,
+# read_dir, read_file, stat; desktop keeps tauri-plugin-dialog + fs
+tauri-plugin-scoped-storage = "1.5.2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

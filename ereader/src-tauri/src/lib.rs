@@ -11,6 +11,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_store::Builder::new().build())
+        // mobile only: SAF-backed folder picker and file access (no-op stubs
+        // on desktop)
+        .plugin(tauri_plugin_scoped_storage::init())
         .invoke_handler(tauri::generate_handler![greet])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

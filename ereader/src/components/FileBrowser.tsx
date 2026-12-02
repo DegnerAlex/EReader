@@ -35,6 +35,8 @@ export interface FileEntry {
   isDirectory?: boolean;
   size?: number;
   mtime?: Date;
+  // mobile (scoped storage): relative path within the picked root folder
+  path?: string;
 }
 
 export type SortDir = "off" | "asc" | "desc";

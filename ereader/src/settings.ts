@@ -25,6 +25,20 @@ export async function saveFolder(path: string): Promise<void> {
   await store.set("folder", path);
 }
 
+// mobile: the picked folder as a scoped-storage handle (id + display name)
+export interface FolderRef {
+  id: string;
+  name: string;
+}
+
+export async function getFolderHandle(): Promise<FolderRef | null> {
+  return (await store.get<FolderRef>("folderHandle")) ?? null;
+}
+
+export async function saveFolderHandle(ref: FolderRef): Promise<void> {
+  await store.set("folderHandle", ref);
+}
+
 export async function getTextScale(): Promise<number | null> {
   return (await store.get<number>("textScale")) ?? null;
 }
@@ -109,3 +123,5 @@ export async function getDeepScan(): Promise<boolean> {
 export async function saveDeepScan(value: boolean): Promise<void> {
   await store.set("deepScan", value);
 }
+
+

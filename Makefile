@@ -25,7 +25,7 @@
 
 # release apk for the 64-bit ARM devices; add more targets as needed,
 # e.g. `--target aarch64 --target armv7`
-ANDROID_TARGETS := --target aarch64
+ANDROID_TARGETS := --target aarch64 --target armv7
 
 android-init:
 	docker compose run --rm ereader cargo tauri android init

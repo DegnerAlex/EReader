@@ -18,6 +18,7 @@ import { readFile, readDir, stat, watchImmediate } from "@tauri-apps/plugin-fs";
 import { Notification } from "react-bulma-components";
 import {
   getFolder,
+  getFolderHandle,
   getLineHeight,
   getNameSort,
   getReadingBackground,
@@ -27,6 +28,7 @@ import {
   getDateSort,
   getDeepScan,
   saveFolder,
+  saveFolderHandle,
   saveLineHeight,
   saveNameSort,
   saveReadingBackground,
@@ -41,14 +43,27 @@ import { isEbook, joinPath } from "./components/books";
 import type { FlatTocItem } from "./components/books";
 import type { SortDir } from "./components/FileBrowser";
 import { FileBrowser, type FileEntry } from "./components/FileBrowser";
+import {
+  isMobile,
+  pickFolder,
+  scopedReadDir,
+  scopedReadFile,
+  forgetFolder,
+  type FolderHandle,
+} from "./storage";
 import { BookReader } from "./components/BookReader";
 import type { FlowMode, LocationDetail } from "./components/BookReader";
 import "./App.scss";
+
+// browser / device flavor is fixed for the whole session
+const mobile = isMobile();
 
 // ── app shell: switches between the two screens ────────────────────────────
 
 interface AppState {
   folder: string | null;
+  // mobile: display name of the picked root folder
+  folderName: string | null;
   entries: FileEntry[];
   session: { name: string; data: Uint8Array } | null;
   toc: FlatTocItem[];
@@ -70,6 +85,7 @@ interface AppState {
 class App extends Component<Record<string, never>, AppState> {
   state: AppState = {
     folder: null,
+    folderName: null,
     entries: [],
     session: null,
     toc: [],
@@ -95,6 +111,8 @@ class App extends Component<Record<string, never>, AppState> {
   private rawEntries: FileEntry[] = [];
   // the library root chosen via the dialog; navigation never goes above it
   private rootFolder: string | null = null;
+  // mobile: id of the picked scoped-storage root
+  private rootFolderId: string | null = null;
 
   private dismissSplash = () => {
     const el = document.getElementById("splash");
@@ -106,13 +124,32 @@ class App extends Component<Record<string, never>, AppState> {
   componentDidMount() {
     // the app shell is rendered: dismiss the static splash screen
     this.dismissSplash();
-    // restore settings from the previous session
-    void getFolder().then((path) => {
-      if (path) {
-        this.rootFolder = path;
-        void this.selectFolder(path, true);
+    // hardware back on Android: close the reader when a book is open,
+    // otherwise the native side moves the task to the background
+    (window as any).__androidBackHandler = () => {
+      if (this.state.session) {
+        this.closeBook();
+        return true;
       }
-    });
+      return false;
+    };
+    // restore settings from the previous session
+    if (mobile) {
+      void getFolderHandle().then((ref) => {
+        if (ref) {
+          this.rootFolderId = ref.id;
+          this.setState({ folderName: ref.name, folder: "" });
+          void this.loadFolder("");
+        }
+      });
+    } else {
+      void getFolder().then((path) => {
+        if (path) {
+          this.rootFolder = path;
+          void this.selectFolder(path, true);
+        }
+      });
+    }
     void getTextScale().then((scale) => {
       if (scale && scale >= 0.5 && scale <= 3) this.setState({ textScale: scale });
     });
@@ -133,12 +170,15 @@ class App extends Component<Record<string, never>, AppState> {
   componentWillUnmount() {
     clearTimeout(this.positionSaveTimer);
     this.unwatchFolder?.();
+    delete (window as any).__androidBackHandler;
   }
 
   componentDidUpdate(
     _prevProps: Record<string, never>,
     prevState: AppState,
   ) {
+    // SAF trees have no change notifications; skip watching on mobile
+    if (mobile) return;
     // watch the current folder so new/removed files show up on their own
     if (this.state.folder !== prevState.folder) {
       this.unwatchFolder?.();
@@ -164,6 +204,23 @@ class App extends Component<Record<string, never>, AppState> {
       if (deep) {
         // recursive library view: scan everything below the root
         this.rawEntries = await this.scanRecursive(path);
+        this.applySorting();
+        return true;
+      }
+      if (mobile) {
+        // path is relative to the picked root ("": the root itself)
+        if (!this.rootFolderId) return false;
+        const list = await scopedReadDir(this.rootFolderId, path || undefined);
+        this.rawEntries = list.map((entry) => ({
+          name: entry.name,
+          path: entry.path,
+          isDirectory: entry.isDir,
+          size: entry.size ?? undefined,
+          mtime:
+            entry.lastModified != null
+              ? new Date(entry.lastModified)
+              : undefined,
+        }));
         this.applySorting();
         return true;
       }
@@ -197,6 +254,37 @@ class App extends Component<Record<string, never>, AppState> {
   // depth-first walk of the folder tree, books only (relative names shown)
   private scanRecursive = async (root: string): Promise<FileEntry[]> => {
     const out: FileEntry[] = [];
+    if (mobile) {
+      if (!this.rootFolderId) return out;
+      // root: "" / inner: "sub/dir"; entry.path is relative to the root
+      const queue: string[] = [root];
+      while (queue.length) {
+        const dir = queue.shift() as string;
+        let list;
+        try {
+          list = await scopedReadDir(this.rootFolderId, dir || undefined);
+        } catch {
+          continue; // unreadable subtree, skip it
+        }
+        for (const entry of list) {
+          if (entry.isDir) {
+            queue.push(entry.path);
+            continue;
+          }
+          if (!isEbook(entry.name)) continue;
+          out.push({
+            name: entry.path,
+            path: entry.path,
+            size: entry.size ?? undefined,
+            mtime:
+              entry.lastModified != null
+                ? new Date(entry.lastModified)
+                : undefined,
+          });
+        }
+      }
+      return out;
+    }
     const queue: string[] = [root];
     while (queue.length) {
       const dir = queue.shift() as string;
@@ -254,12 +342,35 @@ class App extends Component<Record<string, never>, AppState> {
       this.setState({ folder: path });
       // only the folder the user picked is the library root; plain
       // navigation must not overwrite it
-      if (isRoot) await saveFolder(path);
+      if (isRoot && !mobile) await saveFolder(path);
     }
   };
 
   private pickFolder = async () => {
     this.setState({ error: "" });
+    if (mobile) {
+      // SAF document tree picker; the picked handle persists on the
+      // native side and is mirrored into the settings store
+      try {
+        const oldId = this.rootFolderId;
+        const handle: FolderHandle | null = await pickFolder();
+        if (!handle) return; // user cancelled
+        this.rootFolderId = handle.id;
+        this.setState({
+          folderName: handle.name ?? "",
+          folder: "",
+          error: "",
+        });
+        await saveFolderHandle({ id: handle.id, name: handle.name ?? "" });
+        if (oldId && oldId !== handle.id) {
+          await forgetFolder(oldId).catch(() => undefined);
+        }
+        await this.loadFolder("");
+      } catch (e) {
+        this.setState({ error: "pickFolder: " + String(e) });
+      }
+      return;
+    }
     try {
       const path = await openDialog({ directory: true, multiple: false });
       if (typeof path === "string") {
@@ -275,6 +386,14 @@ class App extends Component<Record<string, never>, AppState> {
   // library root (or the current folder is the root itself)
   private parentWithinRoot = (): string | null => {
     const { folder } = this.state;
+    if (mobile) {
+      // folder holds a path relative to the picked root; "" is the root
+      if (!this.rootFolderId || folder == null) return null;
+      const trimmed = folder.replace(/\/+$/, "");
+      if (!trimmed) return null;
+      const idx = trimmed.lastIndexOf("/");
+      return idx <= 0 ? "" : trimmed.slice(0, idx);
+    }
     const root = this.rootFolder;
     if (!folder || !root) return null;
     const trimmed = folder.replace(/\/+$/, "");
@@ -288,23 +407,33 @@ class App extends Component<Record<string, never>, AppState> {
 
   private goUp = async () => {
     const parent = this.parentWithinRoot();
-    if (!parent) return;
+    if (parent === null) return;
     await this.selectFolder(parent);
   };
 
   private openEntry = async (name: string) => {
     const { folder } = this.state;
-    if (!folder) return;
+    const dir = folder ?? "";
+    if (!mobile && !dir) return;
     // directories act as navigation: descend into them
     const entry = this.rawEntries.find((e) => e.name === name);
     if (entry?.isDirectory) {
-      await this.selectFolder(joinPath(folder, name));
+      if (mobile) {
+        const rel = dir ? `${dir}/${entry.name}` : entry.name;
+        await this.selectFolder(rel);
+      } else {
+        await this.selectFolder(joinPath(dir, entry.name));
+      }
       return;
     }
     if (!isEbook(name)) return;
     this.setState({ loading: true, error: "" });
     try {
-      const key = joinPath(folder, name);
+      // mobile: unique key per scoped folder + relative path
+      const key =
+        mobile && entry?.path
+          ? `${this.rootFolderId}/${entry.path}`
+          : joinPath(dir, name);
       let position: ReadingPosition | null;
       try {
         position = await getReadingPosition(key);
@@ -316,7 +445,11 @@ class App extends Component<Record<string, never>, AppState> {
       this.setState({ savedPosition: position ?? null });
       let data: Uint8Array;
       try {
-        data = await readFile(key);
+        if (mobile && entry?.path) {
+          data = await scopedReadFile(this.rootFolderId as string, entry.path);
+        } else {
+          data = await readFile(key);
+        }
         console.log("[openEntry] data:", (data as any).constructor?.name, (data as any).length, Array.from((data as any).slice(0, 8)));
       } catch (err) {
         throw new Error("readFile: " + String(err));
@@ -422,6 +555,10 @@ class App extends Component<Record<string, never>, AppState> {
       progress,
       savedPosition,
     } = this.state;
+    // top bar shows the picked root name + the relative dir on mobile
+    const folderDisplay = mobile
+      ? [this.state.folderName, folder].filter(Boolean).join("/") || null
+      : folder;
 
     return (
       <div className="app">
@@ -477,7 +614,7 @@ class App extends Component<Record<string, never>, AppState> {
           />
         ) : (
           <FileBrowser
-            folder={folder}
+            folder={folderDisplay}
             entries={entries}
             loading={loading}
             nameSort={nameSort}

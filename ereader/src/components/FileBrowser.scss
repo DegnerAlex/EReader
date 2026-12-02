@@ -59,7 +59,8 @@
   flex-direction: column;
   gap: 0.25rem;
   max-width: 60rem;
-  margin: 0 auto;
+  // left-aligned at any screen size
+  margin: 0;
 }
 
 .file-row {

@@ -8,6 +8,7 @@
     "opener:default",
     "dialog:default",
     "store:default",
+    "scoped-storage:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",

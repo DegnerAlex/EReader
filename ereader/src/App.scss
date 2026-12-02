@@ -192,16 +192,14 @@ body {
 // icon-only buttons: uniform square, matching the common button height
 .folder-btn,
 .back-btn,
-.flow-btn,
 .nav-btn {
   width: 2.25rem;
   justify-content: center;
 }
 
-// primary navigation controls (folder, page-turn, mode toggle, back)
-// are larger, but every icon stays at the standard .button svg size
+// primary navigation controls (folder, page-turn, back) are larger, but
+// every icon stays at the standard .button svg size
 .folder-btn,
-.flow-btn,
 .back-btn,
 .reader-nav .nav-btn {
   width: 2.75rem;

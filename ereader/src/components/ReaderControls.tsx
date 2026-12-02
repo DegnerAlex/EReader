@@ -91,38 +91,44 @@ export class ReaderControls extends Component<ReaderControlsProps> {
 
                 <div className="controls-spacer"/>
 
-                <div className="line-height-group">
+                {/* line spacing group and the layout toggle move to a new
+                    line together, never separately */}
+                <div className="line-height-flow-group">
+                    <div className="line-height-group">
+                        <Button
+                            className="control-btn"
+                            title="Decrease line spacing"
+                            onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
+                        >
+                            <FaTextHeight/>
+                            &nbsp;-
+                        </Button>
+                        <Button
+                            className="control-btn"
+                            title="Reset line spacing"
+                            onClick={() => onLineHeight(1.6)}
+                        >
+                            <FaRotateLeft/>
+                        </Button>
+                        <Button
+                            className="control-btn"
+                            title="Increase line spacing"
+                            onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
+                        >
+                            <FaTextHeight/> &nbsp;+
+                        </Button>
+                    </div>
+
+                    <div className="controls-spacer"/>
+
                     <Button
-                        className="control-btn"
-                        title="Decrease line spacing"
-                        onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
+                        className="control-btn flow-btn"
+                        title={flowMode === "scrolled" ? "Paginated mode" : "Scrolling mode"}
+                        onClick={onToggleFlow}
                     >
-                        <FaTextHeight/>
-                        &nbsp;-
-                    </Button>
-                    <Button
-                        className="control-btn"
-                        title="Reset line spacing"
-                        onClick={() => onLineHeight(1.6)}
-                    >
-                        <FaRotateLeft/>
-                    </Button>
-                    <Button
-                        className="control-btn"
-                        title="Increase line spacing"
-                        onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
-                    >
-                        <FaTextHeight/> &nbsp;+
+                        {flowMode === "scrolled" ? <FaTableColumns/> : <FaTableList/>}
                     </Button>
                 </div>
-
-                <Button
-                    className="control-btn flow-btn"
-                    title={flowMode === "scrolled" ? "Paginated mode" : "Scrolling mode"}
-                    onClick={onToggleFlow}
-                >
-                    {flowMode === "scrolled" ? <FaTableColumns/> : <FaTableList/>}
-                </Button>
             </div>
         );
     }

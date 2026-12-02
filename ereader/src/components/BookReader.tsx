@@ -94,12 +94,15 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
   flow: HTMLElement | null = null;
   bookObj: FoliateBook = null;
   rendered = new Map<number, HTMLElement>();
+  // contiguous filled range [first..last] of the seamless flow
+  range = { first: -1, last: -1 };
   secIdToIndex = new Map<string, number>();
   tocMap: TocMapEntry[] = [];
   fraction = 0;
 
   // late-bound engine internals, used by TOC navigation
   ensureWindow: (center: number) => void = () => {};
+  jumpSeamless: (index: number, frag: string | null) => void = () => {};
   contentTop: (el: HTMLElement) => number = () => 0;
 
   private fail = (message: string) => {
@@ -280,11 +283,10 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     const sections: Array<{
       id?: unknown;
       size?: number;
-      linear?: string;
-      load?: () => Promise<string>;
+      load?: (this: { id?: unknown }) => Promise<string>;
       unload?: () => void;
     }> = this.state.book?.sections ?? [];
-    const totalSize =
+    const totalSize: number =
       sections.reduce((acc: number, s) => acc + (s?.size ?? 1), 0) || 1;
     const cum: number[] = [];
     let acc = 0;
@@ -294,14 +296,9 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     }
     const sizeOf = (i: number) => sections[i]?.size ?? 1;
 
-    const secIdToIndex = new Map<string, number>();
     sections.forEach((section: { id?: unknown }, index: number) => {
-      if (section?.id != null) secIdToIndex.set(String(section.id), index);
+      if (section?.id != null) this.secIdToIndex.set(String(section.id), index);
     });
-    this.secIdToIndex = secIdToIndex;
-
-    const estimateHeight = (i: number) =>
-      Math.max(160, Math.round(sizeOf(i) / 5));
 
     // rect-based positions, consistent with scrollTop at any text scale
     const contentTop = (el: HTMLElement) => {
@@ -313,48 +310,30 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     };
     this.contentTop = contentTop;
 
+    // ── contiguous flow: the rendered range [first..last] is always
+    // fully filled and contiguous — no estimates, no gaps, no eviction
+    // during reading. Sections are only appended below (shifts nothing)
+    // or prepended above (one exact scrollTop adjustment). Far-above
+    // sections are pruned with an exact subtraction.
     let fillChain: Promise<void> = Promise.resolve();
+    const queued = new Set<number>();
+    const insertResolvers = new Map<number, (el: HTMLElement | null) => void>();
+    // our own scrollTop writes fire scroll events; re-entering the
+    // scroll logic on them desynced the window
+    let lastSelfWrite = 0;
+    const noteSelfWrite = () => {
+      lastSelfWrite = performance.now();
+    };
+    this.range = { first: -1, last: -1 };
 
-    // place a sized placeholder immediately (so window shifts stay
-    // synchronous), then fill it with real content in the background
-    function ensureRendered(i: number): HTMLElement {
-      const existing = rendered.get(i);
-      if (existing) return existing;
-      const el = document.createElement("div");
-      el.className = "seamless-section loading";
-      el.style.height = `${estimateHeight(i)}px`;
-      el.dataset.index = String(i);
-      let next: [number, HTMLElement] | undefined;
-      for (const [j, other] of rendered) {
-        if (j > i && (next === undefined || j < next[0])) next = [j, other];
-      }
-      if (next) flow.insertBefore(el, next[1]);
-      else flow.append(el);
-      rendered.set(i, el);
-      fillChain = fillChain.then(() =>
-        cancelled
-          ? undefined
-          : fillSection(i, el).catch((e) => {
-              console.error(`seamless: section ${i} failed`, e);
-              el.classList.remove("loading");
-              el.style.height = "";
-              el.textContent = `⚠ Failed to load section ${i + 1}`;
-            }),
-      );
-      return el;
-    }
-
-    async function fillSection(i: number, el: HTMLElement) {
-      // the section may have been evicted from the window while queued:
-      // filling a detached element would corrupt the scroll compensation
-      if (!el.isConnected) return;
+    const buildSectionEl = async (i: number): Promise<HTMLElement | null> => {
       const section = sections[i];
       const load = section?.load;
-      if (!load) return;
+      if (!load) return null;
       // section.load() returns a document URL with all resources
       // (css, images) rewritten to blob URLs
       const url = await load.call(section);
-      if (cancelled) return;
+      if (cancelled) return null;
       const html = await (await fetch(url)).text();
       const doc = new DOMParser().parseFromString(html, "text/html");
       // drop the section's own styling: styles of different sections would
@@ -392,106 +371,136 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           node.setAttribute("href", "#");
         }
       });
-      const oldHeight = el.offsetHeight;
-      const wasAbove =
-        contentTop(el) + el.offsetHeight <= container.scrollTop + 1;
+      if (cancelled) return null;
+      const el = document.createElement("div");
+      el.className = "seamless-section";
+      el.dataset.index = String(i);
       const fragment = document.createDocumentFragment();
       fragment.append(...Array.from(doc.body.childNodes));
       el.replaceChildren(fragment);
-      el.classList.remove("loading");
-      el.style.height = "";
       if (!el.childNodes.length) {
         el.textContent = `⚠ Empty section ${i + 1}`;
       }
-      // keep the viewport stable when a section fully above the view
-      // changes size
-      if (!cancelled && el.isConnected && wasAbove) {
-        container.scrollTop += el.offsetHeight - oldHeight;
-      }
-      loaded.push(i);
-    }
+      return el;
+    };
 
-    let current = -1;
+    // queue a section for fill; resolves with the inserted element
+    const ensureSection = (i: number, mode: "append" | "prepend"): Promise<HTMLElement | null> => {
+      const existing = rendered.get(i);
+      if (existing) return Promise.resolve(existing);
+      if (i < 0 || i >= sections.length || queued.has(i)) {
+        return Promise.resolve(null);
+      }
+      queued.add(i);
+      const promise = new Promise<HTMLElement | null>((resolve) => {
+        insertResolvers.set(i, resolve);
+      });
+      fillChain = fillChain
+        .then(() => (cancelled ? null : buildSectionEl(i)))
+        .then((el) => {
+          if (cancelled || !el) {
+            insertResolvers.get(i)?.(null);
+            insertResolvers.delete(i);
+            queued.delete(i);
+            return;
+          }
+          if (rendered.has(i)) {
+            insertResolvers.get(i)?.(rendered.get(i) as HTMLElement);
+            insertResolvers.delete(i);
+            queued.delete(i);
+            return;
+          }
+          if (mode === "append") {
+            flow.append(el);
+            if (this.range.first < 0) this.range.first = i;
+            this.range.last = i;
+          } else {
+            const firstEl = flow.firstElementChild as HTMLElement | null;
+            if (firstEl) flow.insertBefore(el, firstEl);
+            else flow.append(el);
+            if (this.range.last < 0) this.range.last = i;
+            this.range.first = i;
+            // content added above the viewport pushes everything down:
+            // keep the view stable by the exact inserted height
+            container.scrollTop += el.offsetHeight;
+            noteSelfWrite();
+          }
+          rendered.set(i, el);
+          loaded.push(i);
+          insertResolvers.get(i)?.(el);
+          insertResolvers.delete(i);
+        })
+        .catch((e) => {
+          console.error(`seamless: section ${i} failed`, e);
+          insertResolvers.get(i)?.(null);
+          insertResolvers.delete(i);
+          queued.delete(i);
+        });
+      return promise;
+    };
 
-    const ensureWindow = (center: number) => {
-      const clamped = Math.max(0, Math.min(center, sections.length - 1));
-      // remember the section covering the viewport top edge: after the
-      // window slides, put it back at the same position. This keeps the
-      // view stable during natural scrolling AND does not fight
-      // programmatic jumps (a compensation tied to removed sections would
-      // undo a jump, since everything behind it is "above the viewport")
-      const scrollTop = container.scrollTop;
-      let anchor: HTMLElement | null = null;
-      let anchorTop = 0;
-      for (const [, el] of rendered) {
-        const top = contentTop(el);
-        if (top <= scrollTop && top + el.offsetHeight > scrollTop) {
-          anchor = el;
-          anchorTop = top;
-          break;
-        }
-      }
-      current = clamped;
-      const want = new Set<number>();
-      // the target section as the window center: one section before it,
-      // two after (topUp() extends forward while scrolling)
-      if (clamped - 1 >= 0) want.add(clamped - 1);
-      for (let i = clamped; i < sections.length && want.size < 4; i++) {
-        want.add(i);
-      }
-      for (const [i, el] of [...rendered]) {
-        if (!want.has(i)) {
-          el.remove();
-          rendered.delete(i);
-        }
-      }
-      for (const i of want) ensureRendered(i);
-      if (anchor && anchor.isConnected) {
-        container.scrollTop += contentTop(anchor) - anchorTop;
+    // keep ~1.2 screens of content ahead / a third of a screen behind;
+    // chained so momentum and the top-of-flow walks never stall
+    const extendForward = (depth = 0) => {
+      if (
+        this.range.last >= 0 &&
+        this.range.last < sections.length - 1 &&
+        container.scrollHeight -
+          (container.scrollTop + container.clientHeight) <
+          container.clientHeight * 1.2 &&
+        depth < 40
+      ) {
+        void ensureSection(this.range.last + 1, "append").then((el) => {
+          if (cancelled || !el) return;
+          extendForward(depth + 1);
+        });
       }
     };
-    this.ensureWindow = ensureWindow;
-
-    // keep at least ~1.5 screens of content ahead of the viewport: needed
-    // near the start and when sections are shorter than the viewport
-    const topUp = () => {
-      let last = -1;
-      for (const i of rendered.keys()) {
-        if (i > last) last = i;
-      }
-      if (last >= sections.length - 1) return;
-      let space =
-        container.scrollHeight -
-        (container.scrollTop + container.clientHeight);
-      while (
-        space < container.clientHeight * 1.5 &&
-        last < sections.length - 1
+    const extendBackward = (depth = 0) => {
+      if (
+        this.range.first > 0 &&
+        container.scrollTop < container.clientHeight * 0.4 &&
+        depth < 60
       ) {
-        last += 1;
-        space += ensureRendered(last).offsetHeight;
+        void ensureSection(this.range.first - 1, "prepend").then((el) => {
+          if (cancelled || !el) return;
+          extendBackward(depth + 1);
+        });
+      }
+    };
+    // drop sections far above the viewport; the subtraction is exact
+    const pruneTop = () => {
+      while (this.range.first < this.range.last) {
+        const el = rendered.get(this.range.first);
+        const nextEl = rendered.get(this.range.first + 1);
+        if (!el || !nextEl) break;
+        if (contentTop(nextEl) > container.scrollTop - container.clientHeight * 3) {
+          break;
+        }
+        const h = el.offsetHeight;
+        el.remove();
+        rendered.delete(this.range.first);
+        this.range.first += 1;
+        container.scrollTop -= h;
+        noteSelfWrite();
       }
     };
 
     const sectionAt = (mid: number): number => {
-      for (const [i, el] of rendered) {
-        const top = contentTop(el);
-        if (mid >= top && mid < top + el.offsetHeight) {
-          return i;
-        }
-      }
-      // mid is inside a not-yet-filled area: pick the nearest known section
-      let best: number | null = null;
-      for (const [i, el] of rendered) {
+      const entries = [...rendered].sort(
+        ([, a], [, b]) => contentTop(a) - contentTop(b),
+      );
+      let best = this.range.first >= 0 ? this.range.first : 0;
+      for (const [i, el] of entries) {
         if (contentTop(el) <= mid) best = i;
       }
-      return best ?? current;
+      return best;
     };
 
-    const onScroll = () => {
+    // progress / current-section readout; safe to call from any path
+    const updateProgress = () => {
       const mid = container.scrollTop + container.clientHeight / 2;
-      ensureWindow(sectionAt(mid));
-      topUp();
-      const i = current >= 0 ? current : 0;
+      const i = sectionAt(mid);
       const el = rendered.get(i);
       const within =
         el && el.offsetHeight > 0
@@ -504,8 +513,42 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         .find((entry) => entry.index <= i)?.label;
       this.props.onRelocate({ fraction, sectionIndex: i, chapter: label });
     };
+
+    const onScroll = () => {
+      if (performance.now() - lastSelfWrite < 150) {
+        noteSelfWrite();
+        updateProgress();
+        return;
+      }
+      extendForward();
+      extendBackward();
+      pruneTop();
+      updateProgress();
+    };
     container.addEventListener("scroll", onScroll);
     disposers.push(() => container.removeEventListener("scroll", onScroll));
+
+    // the embedded WebKitGTK does not scroll inner containers on touchpad
+    // wheel deltas; translate them into explicit scrollTop updates (the
+    // programmatic path works everywhere)
+    const onWheelManual = (e: WheelEvent) => {
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+      if (dy === 0) return;
+      container.scrollTop += dy;
+      noteSelfWrite();
+      // drive the windowing from the wheel as well: the scroll listener
+      // is suppressed right after our own writes, and at the very top no
+      // scroll event fires at all
+      extendForward();
+      extendBackward();
+      pruneTop();
+      updateProgress();
+    };
+    container.addEventListener("wheel", onWheelManual, { passive: false });
+    disposers.push(() =>
+      container.removeEventListener("wheel", onWheelManual),
+    );
 
     const onClick = (e: MouseEvent) => {
       this.contentClickListener();
@@ -545,8 +588,6 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           if ((cum[i] + sizeOf(i)) / totalSize >= f) break;
         }
       }
-      ensureWindow(target);
-      const el = ensureRendered(target);
       const within =
         f > 0
           ? Math.max(
@@ -554,22 +595,91 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
               Math.min(1, (f * totalSize - cum[target]) / sizeOf(target)),
             )
           : 0;
-      requestAnimationFrame(() => {
-        topUp();
-        container.scrollTop = Math.max(
-          0,
-          contentTop(el) +
-            within * el.offsetHeight -
-            container.clientHeight / 2,
-        );
-        onScroll();
-      });
+      // seed the contiguous range around the target: appends in ascending
+      // order on an empty flow produce the correct DOM order with zero
+      // scrollTop shifts, so the position step below is never skipped
+      const seed = (): Promise<unknown> => {
+        let chain: Promise<unknown> = Promise.resolve();
+        if (target > 0) {
+          chain = chain.then(() => ensureSection(target - 1, "append"));
+        }
+        chain = chain.then(() => ensureSection(target, "append"));
+        if (target + 1 < sections.length) {
+          chain = chain.then(() => ensureSection(target + 1, "append"));
+        }
+        return chain;
+      };
+      void seed()
+        .then(() => {
+          if (cancelled) return null;
+          extendForward();
+          const el = rendered.get(target);
+          if (!el) return null;
+          // position once, unless the user already started scrolling
+          if (container.scrollTop !== 0 && f > 0) return null;
+          container.scrollTop = Math.max(
+            0,
+            contentTop(el) +
+              within * el.offsetHeight -
+              container.clientHeight * 0.3,
+          );
+          noteSelfWrite();
+          onScroll();
+          return el;
+        });
     }
+
+    // TOC / internal-link jump: reset the contiguous range around the
+    // target — a far jump would otherwise fill every section in between
+    this.jumpSeamless = (index: number, frag: string | null) => {
+      this.rendered.clear();
+      this.range = { first: -1, last: -1 };
+      queued.clear();
+      container.replaceChildren(flow);
+      void ensureSection(index, "append")
+        .then((wrapper) => {
+          if (!wrapper || cancelled) return null;
+          if (index + 1 < sections.length) {
+            return ensureSection(index + 1, "append");
+          }
+          return wrapper;
+        })
+        .then(() => {
+          if (cancelled) return;
+          const wrapper = this.rendered.get(index);
+          if (!wrapper) return;
+          let top = this.contentTop(wrapper);
+          if (frag != null) {
+            const fragStr = String(frag);
+            const target =
+              wrapper.querySelector(
+                `[id="${CSS.escape(`s${index}-${fragStr}`)}"]`,
+              ) ??
+              wrapper.querySelector(
+                `[data-foliate-id="${CSS.escape(fragStr)}"]`,
+              );
+            if (target) {
+              top =
+                (target as HTMLElement).getBoundingClientRect().top -
+                container.getBoundingClientRect().top +
+                container.scrollTop;
+            }
+          }
+          // always instant: a smooth scroll fires scroll events
+          // mid-flight and corrupts the landing position
+          container.scrollTo({ top: Math.max(0, top) });
+          noteSelfWrite();
+          onScroll();
+        });
+    };
 
     this._teardown = () => {
       cancelled = true;
       disposers.forEach((fn) => fn());
       this.rendered = new Map();
+      queued.clear();
+      for (const resolve of insertResolvers.values()) resolve(null);
+      insertResolvers.clear();
       // free the blob resources of the loaded sections
       for (const index of loaded) {
         try {
@@ -695,12 +805,18 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
   };
 
   private onKey = (e: KeyboardEvent) => {
-    if (e.key === "ArrowLeft") this.go(-1);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      this.props.onClose();
+    } else if (e.key === "ArrowLeft") this.go(-1);
     else if (e.key === "ArrowRight") this.go(1);
   };
 
   private contentClickListener = () => {
     if (this.props.controlsOpen) this.props.onToggleControls();
+    // a click anywhere in the content (outside the panel itself) closes
+    // the floating table of contents
+    if (this.props.tocOpen) this.props.onToggleToc();
   };
 
   // TOC navigation, engine-aware
@@ -729,39 +845,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           index = (resolved?.index as number | undefined) ?? null;
         }
         if (index == null) return;
-        this.ensureWindow(index);
-        const container = this.containerRef.current!;
-        const wrapper = this.rendered.get(index);
-        if (!wrapper) return;
-        const containerRect = container.getBoundingClientRect();
-        // the window is virtual: the target's offset within the flow is
-        // zero-based, so its real top is the bottom of the rendered
-        // predecessor (c-1 is always part of the window)
-        const prev = wrapper.previousElementSibling as HTMLElement | null;
-        let top =
-          prev !== null
-            ? this.contentTop(prev) + prev.offsetHeight
-            : 0;
-        if (frag != null) {
-          const fragStr = String(frag);
-          const target =
-            wrapper.querySelector(
-              `[id="${CSS.escape(`s${index}-${fragStr}`)}"]`,
-            ) ??
-            wrapper.querySelector(
-              `[data-foliate-id="${CSS.escape(fragStr)}"]`,
-            );
-          if (target) {
-            top =
-              (target as HTMLElement).getBoundingClientRect().top -
-              containerRect.top +
-              container.scrollTop;
-          }
-        }
-        // always instant: a smooth scroll fires scroll events mid-flight,
-        // and every window rebuild on the way shifts the content under the
-        // fixed scroll target, corrupting the landing position
-        container.scrollTo({ top: Math.max(0, top) });
+        this.jumpSeamless(index, frag);
       } catch (err) {
         console.error(err);
       }

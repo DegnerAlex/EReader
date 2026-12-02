@@ -21,17 +21,28 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.5rem;
-  // reserve the zone of the absolutely-pinned mode toggle so the centered
-  // group never slides under it (its focus ring would look torn)
-  margin-right: 4rem;
+
+  // centered while the strip fits on one line, right-aligned as soon as
+  // it has to wrap (max-content keeps it content-sized while it fits)
+  width: max-content;
+  max-width: 100%;
+  margin: 0 auto;
+  justify-content: flex-end;
 
   .button {
     margin: 0;
   }
 
-  .background-group {
+  // each group moves to a new line as a whole, never button by button
+  .background-group,
+  .text-size-group,
+  .line-height-flow-group {
+    flex: none;
     display: flex;
     align-items: center;
+  }
+
+  .background-group {
     gap: 0.5rem;
 
     .swatch-btn {
@@ -67,8 +78,6 @@
   }
 
   .text-size-group {
-    display: flex;
-    align-items: center;
     gap: 0.375rem;
 
     .letter-a {
@@ -78,22 +87,15 @@
     }
   }
 
-  .line-height-group {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-  }
+  // line spacing + layout toggle: one wrap unit
+  .line-height-flow-group {
+    gap: 0.5rem;
 
-  // the layout mode toggle is pinned to the right edge of the panel
-  .flow-btn {
-    position: absolute;
-    right: 1rem;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 2.75rem;
-    min-height: 2.75rem;
-    padding: 0.3rem 0;
-    justify-content: center;
+    .line-height-group {
+      display: flex;
+      align-items: center;
+      gap: 0.375rem;
+    }
   }
 }
 
