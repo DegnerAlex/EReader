@@ -28,6 +28,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CASES = [
   { file: "nav-check.mjs", browser: "chromium" },
   { file: "splash-check.mjs", browser: "chromium" },
+  { file: "mobile-toolbar.mjs", browser: "webkit" },
   { file: "scroll-check.mjs", browser: "webkit" },
   { file: "deep-walk.mjs", browser: "webkit" },
   { file: "position-persist.mjs", browser: "webkit" },

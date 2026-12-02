@@ -38,6 +38,7 @@ is needed for the full suite.
 | --- | --- | --- |
 | `nav-check.mjs` | Chromium | folder navigation stays inside the library root, `..` visibility, no store drift |
 | `splash-check.mjs` | Chromium | static splash renders before JS and is dismissed after mount |
+| `mobile-toolbar.mjs` | WebKit | gear keeps the back button's inset on the right in both mobile orientations |
 | `scroll-check.mjs` | WebKit | wheel input scrolls the seamless engine, progress moves forward |
 | `deep-walk.mjs` | WebKit | scrolling deep into chapters and back, monotonic progress, no stalls |
 | `position-persist.mjs` | WebKit | per-book position survives close/reopen |

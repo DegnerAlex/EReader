@@ -342,8 +342,8 @@ pnpm exec playwright install chromium webkit   # once
 pnpm test:e2e
 ```
 
-- Tests: `nav-check`, `splash-check`, `scroll-check`, `deep-walk`,
-  `position-persist`, `refactor-check` (WebKit + Chromium).
+- Tests: `nav-check`, `splash-check`, `mobile-toolbar`, `scroll-check`,
+  `deep-walk`, `position-persist`, `refactor-check` (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - Environment: `BASE_URL`, `BROWSER`, `BOOKS_DIR`, `DIST_DIR`, `PORT`,

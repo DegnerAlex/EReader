@@ -32,7 +32,9 @@
     .book-title {
       position: static;
       transform: none;
-      flex: 0 1 auto;
+      // grow into the free space so the gear is pushed to the right edge
+      // and the title stays centered between the toc and the gear
+      flex: 1 1 auto;
       min-width: 0;
       max-width: none;
       margin: 0 1.5rem;
@@ -45,6 +47,10 @@
       flex: none;
       right: auto;
       top: auto;
+      // the base rule zeroes the padding for desktop absolute positioning;
+      // on mobile restore the navbar-item padding so the gear keeps the
+      // same 12px inset as the back button on the opposite side
+      padding: 0.5rem 0.75rem;
     }
   }
 }
