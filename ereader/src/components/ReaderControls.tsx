@@ -128,6 +128,8 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     >
                         {flowMode === "scrolled" ? <FaTableColumns/> : <FaTableList/>}
                     </Button>
+                    <div className="controls-spacer"/>
+
                 </div>
             </div>
         );
