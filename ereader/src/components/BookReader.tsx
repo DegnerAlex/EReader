@@ -384,8 +384,12 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       return el;
     };
 
-    // queue a section for fill; resolves with the inserted element
-    const ensureSection = (i: number, mode: "append" | "prepend"): Promise<HTMLElement | null> => {
+    // queue a section for fill; resolves with the inserted element. The
+    // DOM position is decided at completion time: a section queued while
+    // scrolling down may be needed above the viewport when scrolling back
+    // up, and a mode baked in at queue time would insert it in the wrong
+    // place and break the scroll
+    const ensureSection = (i: number): Promise<HTMLElement | null> => {
       const existing = rendered.get(i);
       if (existing) return Promise.resolve(existing);
       if (i < 0 || i >= sections.length || queued.has(i)) {
@@ -410,23 +414,26 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             queued.delete(i);
             return;
           }
-          if (mode === "append") {
-            flow.append(el);
-            if (this.range.first < 0) this.range.first = i;
-            this.range.last = i;
-          } else {
-            const firstEl = flow.firstElementChild as HTMLElement | null;
-            if (firstEl) flow.insertBefore(el, firstEl);
-            else flow.append(el);
-            if (this.range.last < 0) this.range.last = i;
+          // DOM position: right before the next higher rendered section
+          let next: [number, HTMLElement] | undefined;
+          for (const [j, other] of rendered) {
+            if (j > i && (next === undefined || j < next[0])) next = [j, other];
+          }
+          if (next) flow.insertBefore(el, next[1]);
+          else flow.append(el);
+          rendered.set(i, el);
+          queued.delete(i);
+          loaded.push(i);
+          if (this.range.first < 0 || i < this.range.first) {
             this.range.first = i;
-            // content added above the viewport pushes everything down:
-            // keep the view stable by the exact inserted height
+          }
+          if (i > this.range.last) this.range.last = i;
+          // content inserted above the viewport top edge shifts everything
+          // visible down: compensate by the exact inserted height
+          if (next && contentTop(next[1]) <= container.scrollTop) {
             container.scrollTop += el.offsetHeight;
             noteSelfWrite();
           }
-          rendered.set(i, el);
-          loaded.push(i);
           insertResolvers.get(i)?.(el);
           insertResolvers.delete(i);
         })
@@ -450,7 +457,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           container.clientHeight * 1.2 &&
         depth < 40
       ) {
-        void ensureSection(this.range.last + 1, "append").then((el) => {
+        void ensureSection(this.range.last + 1).then((el) => {
           if (cancelled || !el) return;
           extendForward(depth + 1);
         });
@@ -462,7 +469,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         container.scrollTop < container.clientHeight * 0.4 &&
         depth < 60
       ) {
-        void ensureSection(this.range.first - 1, "prepend").then((el) => {
+        void ensureSection(this.range.first - 1).then((el) => {
           if (cancelled || !el) return;
           extendBackward(depth + 1);
         });
@@ -514,15 +521,50 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       this.props.onRelocate({ fraction, sectionIndex: i, chapter: label });
     };
 
+    // backward extension and pruning write scrollTop; doing that while a
+    // touch gesture is active cancels its momentum on mobile. Run them on
+    // a timer that is independent of scroll events (a continuous gesture
+    // never lets a debounced scroll-handler fire) and only when the user
+    // is actually moving toward the edge
+    let lastScrollTop = 0;
+    let lastDirection: -1 | 0 | 1 = 0;
+    const maintain = () => {
+      if (performance.now() - lastSelfWrite < 200) return;
+      const st = container.scrollTop;
+      if (lastDirection <= 0 && st < container.clientHeight * 0.6) {
+        extendBackward();
+      }
+      if (this.range.last < sections.length - 1) {
+        const space =
+          container.scrollHeight - (st + container.clientHeight);
+        if (space < container.clientHeight * 1.2) {
+          extendForward();
+        }
+      }
+      pruneTop();
+      lastScrollTop = st;
+    };
+    const maintenanceTimer = setInterval(maintain, 300);
+    disposers.push(() => clearInterval(maintenanceTimer));
+
     const onScroll = () => {
+      const st = container.scrollTop;
+      if (st > lastScrollTop + 1) lastDirection = 1;
+      else if (st < lastScrollTop - 1) lastDirection = -1;
+      lastScrollTop = st;
       if (performance.now() - lastSelfWrite < 150) {
         noteSelfWrite();
         updateProgress();
         return;
       }
-      extendForward();
-      extendBackward();
-      pruneTop();
+      // appending below never shifts the visible content: safe mid-gesture
+      if (this.range.last < sections.length - 1) {
+        const space =
+          container.scrollHeight - (st + container.clientHeight);
+        if (space < container.clientHeight * 1.2) {
+          extendForward();
+        }
+      }
       updateProgress();
     };
     container.addEventListener("scroll", onScroll);
@@ -601,11 +643,11 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       const seed = (): Promise<unknown> => {
         let chain: Promise<unknown> = Promise.resolve();
         if (target > 0) {
-          chain = chain.then(() => ensureSection(target - 1, "append"));
+          chain = chain.then(() => ensureSection(target - 1));
         }
-        chain = chain.then(() => ensureSection(target, "append"));
+        chain = chain.then(() => ensureSection(target));
         if (target + 1 < sections.length) {
-          chain = chain.then(() => ensureSection(target + 1, "append"));
+          chain = chain.then(() => ensureSection(target + 1));
         }
         return chain;
       };
@@ -636,11 +678,11 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
       this.range = { first: -1, last: -1 };
       queued.clear();
       container.replaceChildren(flow);
-      void ensureSection(index, "append")
+      void ensureSection(index)
         .then((wrapper) => {
           if (!wrapper || cancelled) return null;
           if (index + 1 < sections.length) {
-            return ensureSection(index + 1, "append");
+            return ensureSection(index + 1);
           }
           return wrapper;
         })
@@ -933,7 +975,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
           {tocOpen && (
             <aside className="toc-panel">
               <Menu>
-                <Menu.List title="Contents">
+                <Menu.List>
                   {toc.map((item, i) => (
                     <Menu.List.Item
                       key={i}

@@ -71,9 +71,10 @@
     .book-title {
       position: static;
       transform: none;
-      flex: 1 1 auto;
+      flex: 0 1 auto;
       min-width: 0;
       max-width: none;
+      margin: 0 1.5rem;
       text-align: center;
     }
 
@@ -140,13 +141,22 @@
   top: 0;
   bottom: 0;
   z-index: 5;
-  width: 300px;
+  // fit the entries: no empty space to the right of short chapter names
+  width: max-content;
+  min-width: 200px;
   max-width: 85vw;
   overflow-y: auto;
   border-right: 1px solid var(--md-outline-variant);
   background: var(--md-bg);
   box-shadow: 4px 0 12px rgb(0 0 0 / 12%);
-  padding: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  // scrollbar on the left edge of the panel; content stays LTR
+  direction: rtl;
+
+  .menu,
+  .menu-list {
+    direction: ltr;
+  }
 }
 
 .toc-item,
