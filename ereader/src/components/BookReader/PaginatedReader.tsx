@@ -1,0 +1,222 @@
+// Copyright 2026 Alex Degner (alex@ergofox.me)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Paginated engine: foliate's own paginator, one section at a time. Used for
+// paginated flow mode and for fixed-layout (pre-paginated) books.
+
+import { Component, createRef } from "preact/compat";
+import { textScaleCss } from "../books";
+import type { ReadingPosition } from "../../settings";
+import type {
+  FoliateBook,
+  LocationDetail,
+  ReaderEngineHandle,
+} from "../BookReader";
+import { resolveBackground } from "./background";
+// registers the <foliate-view> custom element
+import "foliate-js/view.js";
+
+export interface PaginatedReaderProps {
+  book: FoliateBook;
+  savedPosition: ReadingPosition | null;
+  // fraction carried over when switching engines mid-read
+  initialFraction: number;
+  textScale: number;
+  lineHeight: number;
+  readingBackground: string;
+  fixedLayout: boolean;
+  onRelocate: (detail: LocationDetail) => void;
+  onContentClick: () => void;
+  onError: (message: string) => void;
+}
+
+export class PaginatedReader
+  extends Component<PaginatedReaderProps>
+  implements ReaderEngineHandle
+{
+  private containerRef = createRef<HTMLDivElement>();
+  private view: FoliateView | null = null;
+  private fraction = 0;
+  private cleanup: (() => void) | null = null;
+  private destroyed = false;
+
+  componentDidMount() {
+    this.fraction = this.props.initialFraction;
+    this.mount();
+  }
+
+  componentWillUnmount() {
+    this.destroyed = true;
+    this.cleanup?.();
+    this.cleanup = null;
+  }
+
+  componentDidUpdate(prev: PaginatedReaderProps) {
+    if (
+      prev.textScale !== this.props.textScale ||
+      prev.lineHeight !== this.props.lineHeight ||
+      prev.readingBackground !== this.props.readingBackground
+    ) {
+      this.applyTypography();
+    }
+  }
+
+  private mount() {
+    const container = this.containerRef.current;
+    if (!container) return;
+    this.destroyed = false;
+    container.replaceChildren();
+
+    const view = document.createElement("foliate-view");
+    this.view = view;
+    container.style.background = this.props.readingBackground;
+    container.append(view);
+
+    const onRelocateListener = (e: Event) => {
+      const detail = (e as CustomEvent<LocationDetail>).detail;
+      if (typeof detail.fraction === "number") {
+        this.fraction = detail.fraction;
+      }
+      this.props.onRelocate(detail);
+    };
+    view.addEventListener("relocate", onRelocateListener);
+
+    // wheel → page turns. The book content lives in the paginator's
+    // internal iframe, so the listener goes on each loaded document;
+    // deltas are accumulated so a single notch turns exactly one page.
+    let docWindow: Window | null = null;
+    let wheelAcc = 0;
+    let wheelCooldown = 0;
+    let wheelResetTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const now = performance.now();
+      if (now < wheelCooldown) return;
+      const dy =
+        e.deltaMode === 1
+          ? e.deltaY * 40
+          : e.deltaMode === 2
+            ? e.deltaY * container.clientHeight
+            : e.deltaY;
+      wheelAcc += dy;
+      clearTimeout(wheelResetTimer);
+      wheelResetTimer = setTimeout(() => {
+        wheelAcc = 0;
+      }, 150);
+      if (Math.abs(wheelAcc) < 80) return;
+      const dir = wheelAcc > 0 ? 1 : -1;
+      wheelAcc = 0;
+      wheelCooldown = now + 150;
+      void (dir > 0 ? view.next() : view.prev());
+    };
+
+    const onRendererLoad = (e: Event) => {
+      const win =
+        (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
+      docWindow?.removeEventListener("wheel", onWheel);
+      docWindow?.removeEventListener("click", this.handleContentClick);
+      docWindow = win;
+      win?.addEventListener("wheel", onWheel, { passive: false });
+      win?.addEventListener("click", this.handleContentClick);
+    };
+    // the view re-dispatches the renderer's `load` with {doc, index} and is
+    // available before `open()` finishes (the renderer itself is not)
+    view.addEventListener("load", onRendererLoad);
+
+    void (async () => {
+      try {
+        await view.open(this.props.book);
+        if (this.destroyed) return;
+        const renderer = view.renderer as
+          | (HTMLElement & { setStyles?: (css: string) => void })
+          | null;
+        renderer?.setStyles?.(
+          textScaleCss(this.props.textScale, this.props.lineHeight) +
+            `\nhtml, body { background: ${this.props.readingBackground} !important; }`,
+        );
+        // snapshot the position before init(): its first navigation emits
+        // `relocate`, whose listener overwrites this.fraction, and the
+        // carry-over below would then use the chapter-start fraction
+        const carryFraction = this.fraction;
+        const hasSessionFraction = carryFraction > 0.001;
+        const savedCfi =
+          !hasSessionFraction ? this.props.savedPosition?.cfi : undefined;
+        if (savedCfi) {
+          await view.init({ lastLocation: savedCfi });
+        } else {
+          await view.init({ showTextStart: !hasSessionFraction });
+        }
+        // restore the reading position after an engine switch
+        if (!this.destroyed && hasSessionFraction) {
+          await view.goToFraction(carryFraction);
+        } else if (!this.destroyed && this.props.savedPosition?.fraction) {
+          await view.goToFraction(this.props.savedPosition.fraction);
+        }
+      } catch (e) {
+        if (!this.destroyed) {
+          this.props.onError(
+            "setupFoliate: " + String((e as Error)?.stack ?? e),
+          );
+        }
+      }
+    })();
+
+    this.cleanup = () => {
+      clearTimeout(wheelResetTimer);
+      docWindow?.removeEventListener("wheel", onWheel);
+      docWindow?.removeEventListener("click", this.handleContentClick);
+      view.removeEventListener("load", onRendererLoad);
+      view.removeEventListener("relocate", onRelocateListener);
+      view.remove();
+      this.view = null;
+    };
+  }
+
+  private applyTypography() {
+    const scale = this.props.textScale;
+    const lineHeight = this.props.lineHeight;
+    const background = resolveBackground(this.props.readingBackground);
+    // the container behind the view is painted too: the foliate view
+    // renders after the book opens, before that the gap would show
+    const container = this.containerRef.current;
+    if (container) container.style.background = background;
+    if (this.props.fixedLayout) return;
+    const renderer = this.view?.renderer as
+      | (HTMLElement & { setStyles?: (css: string) => void })
+      | null
+      | undefined;
+    renderer?.setStyles?.(
+      textScaleCss(scale, lineHeight) +
+        `\nhtml, body { background: ${background} !important; }`,
+    );
+  }
+
+  // keyboard and footer navigation
+  go = (dir: -1 | 1) => {
+    void (dir === -1 ? this.view?.goLeft() : this.view?.goRight());
+  };
+
+  goTo = (href: string) => {
+    void this.view?.goTo(href);
+  };
+
+  private handleContentClick = () => {
+    this.props.onContentClick();
+  };
+
+  render() {
+    return <div className="reader-container" ref={this.containerRef} />;
+  }
+}

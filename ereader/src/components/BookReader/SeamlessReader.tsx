@@ -1,0 +1,562 @@
+// Copyright 2026 Alex Degner (alex@ergofox.me)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Seamless engine: the whole book is one scroll container. Sections are
+// loaded around the viewport, appended below or prepended above with exact
+// scrollTop compensation; far-above sections are pruned with an exact
+// subtraction. No height estimates, no placeholders.
+
+import { Component, createRef } from "preact/compat";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type { TocItem } from "../books";
+import { flattenToc } from "../books";
+import type { ReadingPosition } from "../../settings";
+import type {
+  FoliateBook,
+  LocationDetail,
+  ReaderEngineHandle,
+} from "../BookReader";
+import type { BookSection } from "./section-dom";
+import { resolveBackground } from "./background";
+import { buildSectionEl } from "./section-dom";
+import { createFlowMetrics, sectionAt } from "./flow-metrics";
+
+export interface SeamlessReaderProps {
+  book: FoliateBook;
+  savedPosition: ReadingPosition | null;
+  // fraction carried over when switching engines mid-read
+  initialFraction: number;
+  textScale: number;
+  lineHeight: number;
+  readingBackground: string;
+  onRelocate: (detail: LocationDetail) => void;
+  onContentClick: () => void;
+  onError: (message: string) => void;
+}
+
+interface TocMapEntry {
+  index: number;
+  label: string;
+  depth: number;
+}
+
+export class SeamlessReader
+  extends Component<SeamlessReaderProps>
+  implements ReaderEngineHandle
+{
+  private containerRef = createRef<HTMLDivElement>();
+  private flow: HTMLElement | null = null;
+  private rendered = new Map<number, HTMLElement>();
+  // contiguous filled range [first..last] of the seamless flow
+  private range = { first: -1, last: -1 };
+  private secIdToIndex = new Map<string, number>();
+  private tocMap: TocMapEntry[] = [];
+  private fraction = 0;
+  private jumpAction: ((index: number, frag: string | null) => void) | null =
+    null;
+  private cleanup: (() => void) | null = null;
+  private destroyed = false;
+  private generation = 0;
+
+  componentDidMount() {
+    this.fraction = this.props.initialFraction;
+    this.mount();
+  }
+
+  componentWillUnmount() {
+    this.destroyed = true;
+    this.generation += 1;
+    this.cleanup?.();
+    this.cleanup = null;
+    this.jumpAction = null;
+  }
+
+  componentDidUpdate(prev: SeamlessReaderProps) {
+    if (
+      prev.textScale !== this.props.textScale ||
+      prev.lineHeight !== this.props.lineHeight ||
+      prev.readingBackground !== this.props.readingBackground
+    ) {
+      this.applyTypography();
+    }
+  }
+
+  private mount() {
+    const container = this.containerRef.current;
+    if (!container) return;
+    this.destroyed = false;
+    const generation = ++this.generation;
+    const isCancelled = () =>
+      this.destroyed || generation !== this.generation;
+
+    const sections: BookSection[] = this.props.book?.sections ?? [];
+    const metrics = createFlowMetrics(sections);
+    this.rendered.clear();
+    this.range = { first: -1, last: -1 };
+    this.secIdToIndex.clear();
+    sections.forEach((section: BookSection, index: number) => {
+      if (section?.id != null) this.secIdToIndex.set(String(section.id), index);
+    });
+    this.buildTocMap(generation);
+
+    container.replaceChildren();
+    // the whole book flow lives in this wrapper; the text scale is applied
+    // as font-size so the layout grows naturally and stays consistent with
+    // scrollTop at any scale (CSS zoom splits the coordinate spaces)
+    const flow = document.createElement("div");
+    flow.className = "book-flow";
+    flow.style.fontSize = `${16 * this.props.textScale}px`;
+    flow.style.lineHeight = String(this.props.lineHeight);
+    flow.style.background = this.props.readingBackground;
+    this.flow = flow;
+    // paint the container too: the preset must cover the whole reading
+    // area from the very first render, not only after a control change
+    container.style.background = this.props.readingBackground;
+    container.append(flow);
+
+    const disposers: Array<() => void> = [];
+    const loaded: number[] = [];
+    const rendered = this.rendered;
+
+    // rect-based positions, consistent with scrollTop at any text scale
+    const contentTop = (el: HTMLElement) =>
+      el.getBoundingClientRect().top - flow.getBoundingClientRect().top;
+
+    // ── contiguous flow: the rendered range [first..last] is always
+    // fully filled and contiguous — no estimates, no gaps, no eviction
+    // during reading. Sections are only appended below (shifts nothing)
+    // or prepended above (one exact scrollTop adjustment). Far-above
+    // sections are pruned with an exact subtraction.
+    let fillChain: Promise<void> = Promise.resolve();
+    const queued = new Set<number>();
+    const insertResolvers = new Map<number, (el: HTMLElement | null) => void>();
+    // our own scrollTop writes fire scroll events; re-entering the
+    // scroll logic on them desynced the window
+    let lastSelfWrite = 0;
+    const noteSelfWrite = () => {
+      lastSelfWrite = performance.now();
+    };
+
+    const buildSection = (index: number) =>
+      buildSectionEl(sections[index], index, isCancelled);
+
+    // queue a section for fill; resolves with the inserted element. The
+    // DOM position is decided at completion time: a section queued while
+    // scrolling down may be needed above the viewport when scrolling back
+    // up, and a mode baked in at queue time would insert it in the wrong
+    // place and break the scroll
+    const ensureSection = (index: number): Promise<HTMLElement | null> => {
+      const existing = rendered.get(index);
+      if (existing) return Promise.resolve(existing);
+      if (index < 0 || index >= sections.length || queued.has(index)) {
+        return Promise.resolve(null);
+      }
+      queued.add(index);
+      const promise = new Promise<HTMLElement | null>((resolve) => {
+        insertResolvers.set(index, resolve);
+      });
+      fillChain = fillChain
+        .then(() => (isCancelled() ? null : buildSection(index)))
+        .then((el) => {
+          if (isCancelled() || !el) {
+            insertResolvers.get(index)?.(null);
+            insertResolvers.delete(index);
+            queued.delete(index);
+            return;
+          }
+          if (rendered.has(index)) {
+            insertResolvers.get(index)?.(rendered.get(index) as HTMLElement);
+            insertResolvers.delete(index);
+            queued.delete(index);
+            return;
+          }
+          // DOM position: right before the next higher rendered section
+          let next: [number, HTMLElement] | undefined;
+          for (const [j, other] of rendered) {
+            if (j > index && (next === undefined || j < next[0])) {
+              next = [j, other];
+            }
+          }
+          if (next) flow.insertBefore(el, next[1]);
+          else flow.append(el);
+          rendered.set(index, el);
+          queued.delete(index);
+          loaded.push(index);
+          if (this.range.first < 0 || index < this.range.first) {
+            this.range.first = index;
+          }
+          if (index > this.range.last) this.range.last = index;
+          // content inserted above the viewport top edge shifts everything
+          // visible down: compensate by the exact inserted height
+          if (next && contentTop(next[1]) <= container.scrollTop) {
+            container.scrollTop += el.offsetHeight;
+            noteSelfWrite();
+          }
+          insertResolvers.get(index)?.(el);
+          insertResolvers.delete(index);
+        })
+        .catch((e) => {
+          console.error(`seamless: section ${index} failed`, e);
+          insertResolvers.get(index)?.(null);
+          insertResolvers.delete(index);
+          queued.delete(index);
+        });
+      return promise;
+    };
+
+    // keep ~1.2 screens of content ahead / a third of a screen behind;
+    // chained so momentum and the top-of-flow walks never stall
+    const extendForward = (depth = 0) => {
+      if (
+        this.range.last >= 0 &&
+        this.range.last < sections.length - 1 &&
+        container.scrollHeight -
+          (container.scrollTop + container.clientHeight) <
+          container.clientHeight * 1.2 &&
+        depth < 40
+      ) {
+        void ensureSection(this.range.last + 1).then((el) => {
+          if (isCancelled() || !el) return;
+          extendForward(depth + 1);
+        });
+      }
+    };
+    const extendBackward = (depth = 0) => {
+      if (
+        this.range.first > 0 &&
+        container.scrollTop < container.clientHeight * 0.4 &&
+        depth < 60
+      ) {
+        void ensureSection(this.range.first - 1).then((el) => {
+          if (isCancelled() || !el) return;
+          extendBackward(depth + 1);
+        });
+      }
+    };
+    // drop sections far above the viewport; the subtraction is exact
+    const pruneTop = () => {
+      while (this.range.first < this.range.last) {
+        const el = rendered.get(this.range.first);
+        const nextEl = rendered.get(this.range.first + 1);
+        if (!el || !nextEl) break;
+        if (contentTop(nextEl) > container.scrollTop - container.clientHeight * 3) {
+          break;
+        }
+        const h = el.offsetHeight;
+        el.remove();
+        rendered.delete(this.range.first);
+        this.range.first += 1;
+        container.scrollTop -= h;
+        noteSelfWrite();
+      }
+    };
+
+    // progress / current-section readout; safe to call from any path
+    const updateProgress = () => {
+      const mid = container.scrollTop + container.clientHeight / 2;
+      const index = sectionAt(rendered, contentTop, mid, this.range.first);
+      const el = rendered.get(index);
+      const within =
+        el && el.offsetHeight > 0
+          ? Math.max(0, Math.min(1, (mid - contentTop(el)) / el.offsetHeight))
+          : 0;
+      const fraction = metrics.fractionOf(index, within);
+      this.fraction = fraction;
+      const label = [...this.tocMap]
+        .reverse()
+        .find((entry) => entry.index <= index)?.label;
+      this.props.onRelocate({ fraction, sectionIndex: index, chapter: label });
+    };
+
+    // backward extension and pruning write scrollTop; doing that while a
+    // touch gesture is active cancels its momentum on mobile. Run them on
+    // a timer that is independent of scroll events (a continuous gesture
+    // never lets a debounced scroll-handler fire) and only when the user
+    // is actually moving toward the edge
+    let lastScrollTop = 0;
+    let lastDirection: -1 | 0 | 1 = 0;
+    const maintain = () => {
+      if (performance.now() - lastSelfWrite < 200) return;
+      const st = container.scrollTop;
+      if (lastDirection <= 0 && st < container.clientHeight * 0.6) {
+        extendBackward();
+      }
+      if (this.range.last < sections.length - 1) {
+        const space =
+          container.scrollHeight - (st + container.clientHeight);
+        if (space < container.clientHeight * 1.2) {
+          extendForward();
+        }
+      }
+      pruneTop();
+      lastScrollTop = st;
+    };
+    const maintenanceTimer = setInterval(maintain, 300);
+    disposers.push(() => clearInterval(maintenanceTimer));
+
+    const onScroll = () => {
+      const st = container.scrollTop;
+      if (st > lastScrollTop + 1) lastDirection = 1;
+      else if (st < lastScrollTop - 1) lastDirection = -1;
+      lastScrollTop = st;
+      if (performance.now() - lastSelfWrite < 150) {
+        noteSelfWrite();
+        updateProgress();
+        return;
+      }
+      // appending below never shifts the visible content: safe mid-gesture
+      if (this.range.last < sections.length - 1) {
+        const space =
+          container.scrollHeight - (st + container.clientHeight);
+        if (space < container.clientHeight * 1.2) {
+          extendForward();
+        }
+      }
+      updateProgress();
+    };
+    container.addEventListener("scroll", onScroll);
+    disposers.push(() => container.removeEventListener("scroll", onScroll));
+
+    // the embedded WebKitGTK does not scroll inner containers on touchpad
+    // wheel deltas; translate them into explicit scrollTop updates (the
+    // programmatic path works everywhere)
+    const onWheelManual = (e: WheelEvent) => {
+      e.preventDefault();
+      const dy = e.deltaMode === 1 ? e.deltaY * 32 : e.deltaY;
+      if (dy === 0) return;
+      container.scrollTop += dy;
+      noteSelfWrite();
+      // drive the windowing from the wheel as well: the scroll listener
+      // is suppressed right after our own writes, and at the very top no
+      // scroll event fires at all
+      extendForward();
+      extendBackward();
+      pruneTop();
+      updateProgress();
+    };
+    container.addEventListener("wheel", onWheelManual, { passive: false });
+    disposers.push(() =>
+      container.removeEventListener("wheel", onWheelManual),
+    );
+
+    const onClick = (e: MouseEvent) => {
+      this.props.onContentClick();
+      const link = (e.target as Element).closest("a");
+      if (!link) return;
+      e.preventDefault();
+      const href = link.getAttribute("href") ?? "";
+      if (/^https?:/i.test(href)) {
+        void openUrl(href);
+        return;
+      }
+      const dataHref = link.getAttribute("data-href");
+      if (dataHref) {
+        this.goTo(dataHref);
+        return;
+      }
+      if (href.startsWith("#")) {
+        container
+          .querySelector(`[id="${CSS.escape(href.slice(1))}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+    container.addEventListener("click", onClick);
+    disposers.push(() => container.removeEventListener("click", onClick));
+
+    // initial window and position restore (after an engine switch or
+    // opening a book with a previously saved position)
+    if (this.fraction <= 0.001 && (this.props.savedPosition?.fraction ?? 0) > 0) {
+      this.fraction = this.props.savedPosition!.fraction!;
+    }
+    {
+      const f = this.fraction;
+      const { index: target, within } = metrics.locate(f);
+      // seed the contiguous range around the target: appends in ascending
+      // order on an empty flow produce the correct DOM order with zero
+      // scrollTop shifts, so the position step below is never skipped
+      const seed = (): Promise<unknown> => {
+        let chain: Promise<unknown> = Promise.resolve();
+        if (target > 0) {
+          chain = chain.then(() => ensureSection(target - 1));
+        }
+        chain = chain.then(() => ensureSection(target));
+        if (target + 1 < sections.length) {
+          chain = chain.then(() => ensureSection(target + 1));
+        }
+        return chain;
+      };
+      void seed().then(() => {
+        if (isCancelled()) return null;
+        extendForward();
+        const el = rendered.get(target);
+        if (!el) return null;
+        // position once, unless the user already started scrolling
+        if (container.scrollTop !== 0 && f > 0) return null;
+        container.scrollTop = Math.max(
+          0,
+          contentTop(el) +
+            within * el.offsetHeight -
+            container.clientHeight * 0.3,
+        );
+        noteSelfWrite();
+        onScroll();
+        return el;
+      });
+    }
+
+    // TOC / internal-link jump: reset the contiguous range around the
+    // target — a far jump would otherwise fill every section in between
+    this.jumpAction = (index: number, frag: string | null) => {
+      this.rendered.clear();
+      this.range = { first: -1, last: -1 };
+      queued.clear();
+      container.replaceChildren(flow);
+      void ensureSection(index)
+        .then((wrapper) => {
+          if (!wrapper || isCancelled()) return null;
+          if (index + 1 < sections.length) {
+            return ensureSection(index + 1);
+          }
+          return wrapper;
+        })
+        .then(() => {
+          if (isCancelled()) return;
+          const wrapper = this.rendered.get(index);
+          if (!wrapper) return;
+          let top = contentTop(wrapper);
+          if (frag != null) {
+            const fragStr = String(frag);
+            const target =
+              wrapper.querySelector(
+                `[id="${CSS.escape(`s${index}-${fragStr}`)}"]`,
+              ) ??
+              wrapper.querySelector(
+                `[data-foliate-id="${CSS.escape(fragStr)}"]`,
+              );
+            if (target) {
+              top =
+                (target as HTMLElement).getBoundingClientRect().top -
+                container.getBoundingClientRect().top +
+                container.scrollTop;
+            }
+          }
+          // always instant: a smooth scroll fires scroll events
+          // mid-flight and corrupts the landing position
+          container.scrollTo({ top: Math.max(0, top) });
+          noteSelfWrite();
+          onScroll();
+        });
+    };
+
+    this.cleanup = () => {
+      disposers.forEach((fn) => fn());
+      this.rendered = new Map();
+      queued.clear();
+      for (const resolve of insertResolvers.values()) resolve(null);
+      insertResolvers.clear();
+      // free the blob resources of the loaded sections
+      for (const index of loaded) {
+        try {
+          sections[index]?.unload?.();
+        } catch {
+          // ignore unload errors
+        }
+      }
+      container.replaceChildren();
+    };
+  }
+
+  private buildTocMap(generation: number) {
+    const book = this.props.book;
+    if (!book) return;
+    void (async () => {
+      const map: TocMapEntry[] = [];
+      for (const item of flattenToc((book.toc ?? []) as TocItem[])) {
+        try {
+          const { index } = await book.resolveHref(item.href);
+          map.push({ index, label: item.label, depth: item.depth });
+        } catch {
+          // skip unresolvable TOC entries
+        }
+      }
+      if (!this.destroyed && generation === this.generation) {
+        this.tocMap = map;
+      }
+    })();
+  }
+
+  private applyTypography() {
+    const scale = this.props.textScale;
+    const lineHeight = this.props.lineHeight;
+    const background = resolveBackground(this.props.readingBackground);
+    const flow = this.flow;
+    const container = this.containerRef.current;
+    if (!flow || !container) return;
+    const anchor =
+      container.scrollHeight > 0
+        ? (container.scrollTop + container.clientHeight * 0.3) /
+          container.scrollHeight
+        : 0;
+    flow.style.fontSize = `${16 * scale}px`;
+    flow.style.lineHeight = String(lineHeight);
+    // the background goes on the container too: the flow is only as tall
+    // as its content, the area below it (and above, before the first
+    // section fills) would otherwise show the default surface color
+    flow.style.background = background;
+    container.style.background = background;
+    container.scrollTop = Math.max(
+      0,
+      anchor * container.scrollHeight - container.clientHeight * 0.3,
+    );
+  }
+
+  // keyboard and footer navigation
+  go = (dir: -1 | 1) => {
+    const container = this.containerRef.current;
+    container?.scrollBy({ top: dir * container.clientHeight * 0.9 });
+  };
+
+  // TOC / bookmark navigation
+  goTo = (href: string) => {
+    void (async () => {
+      try {
+        // map the TOC href to a section index via splitTOCHref (fast path),
+        // falling back to resolveHref
+        let index: number | null = null;
+        let frag: string | null = null;
+        try {
+          const [id, f] = await this.props.book.splitTOCHref(href);
+          if (id != null) {
+            index = this.secIdToIndex.get(String(id)) ?? null;
+          }
+          if (typeof f === "string") frag = f;
+        } catch {
+          // fall through to resolveHref
+        }
+        if (index == null) {
+          const resolved = await this.props.book.resolveHref(href);
+          index = (resolved?.index as number | undefined) ?? null;
+        }
+        if (index == null) return;
+        this.jumpAction?.(index, frag);
+      } catch (err) {
+        console.error(err);
+      }
+    })();
+  };
+
+  render() {
+    return <div className="reader-container" ref={this.containerRef} />;
+  }
+}

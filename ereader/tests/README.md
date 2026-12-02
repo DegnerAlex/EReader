@@ -1,0 +1,65 @@
+# Frontend tests
+
+Headless Playwright tests for the reading UI. They run against the **built**
+app (`dist/`) served by a tiny static server, and replace the Tauri backend
+with an in-page stub, so neither Rust nor a display server is required.
+
+## Requirements
+
+- `dist/` built with `pnpm build`
+- the sample book `Books/Lee_Child_-Jack_Reacher_01_-_Killing_Floor_v5_0.epub`
+- Playwright browsers (`chromium` and `webkit`)
+
+```sh
+pnpm install
+pnpm exec playwright install chromium webkit
+pnpm build
+pnpm test:e2e
+```
+
+In the dev container `Books/` is the mounted host library, so the sample book
+must exist there. Point the tests elsewhere with `BOOKS_DIR=/path/to/books`.
+
+## Running a single test
+
+Start the server, then run a test with the server URL:
+
+```sh
+node tests/e2e/server.mjs &
+BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/refactor-check.mjs
+```
+
+`run-all.mjs` starts its own server on an ephemeral port, so no manual setup
+is needed for the full suite.
+
+## What is covered
+
+| test | browser | checks |
+| --- | --- | --- |
+| `nav-check.mjs` | Chromium | folder navigation stays inside the library root, `..` visibility, no store drift |
+| `splash-check.mjs` | Chromium | static splash renders before JS and is dismissed after mount |
+| `scroll-check.mjs` | WebKit | wheel input scrolls the seamless engine, progress moves forward |
+| `deep-walk.mjs` | WebKit | scrolling deep into chapters and back, monotonic progress, no stalls |
+| `position-persist.mjs` | WebKit | per-book position survives close/reopen |
+| `refactor-check.mjs` | WebKit + Chromium | engine switch, position carry-over, arrow-key paging, TOC jump |
+
+## Environment
+
+| variable | default | meaning |
+| --- | --- | --- |
+| `BASE_URL` | `http://127.0.0.1:8123` | app under test |
+| `BROWSER` | `webkit` | `webkit` or `chromium` |
+| `BOOKS_DIR` | `../Books` | directory served as `/books/` |
+| `DIST_DIR` | `../dist` | built app served as `/` |
+| `PORT` | `8123` | port for a standalone `server.mjs` |
+| `PLAYWRIGHT_BROWSERS_PATH` | Playwright default | where browsers are installed |
+
+Screenshots are written to `tests/e2e/artifacts/` (gitignored).
+
+## Notes
+
+- The paginator's footer percentage is rounded to whole numbers, so it is 0%
+  for the first page. Paginated assertions use foliate's own `page`, `pages`
+  and section counters instead.
+- A `documentElement is null` error during engine teardown is foliate noise
+  from a pending `fonts.ready` callback; it is filtered by `refactor-check`.
