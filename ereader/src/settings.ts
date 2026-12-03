@@ -124,4 +124,13 @@ export async function saveDeepScan(value: boolean): Promise<void> {
   await store.set("deepScan", value);
 }
 
+// target language for the selection-translate popup (LLM)
+export async function getTranslateLang(): Promise<string | null> {
+  return (await store.get<string>("translateLang")) ?? null;
+}
+
+export async function saveTranslateLang(value: string): Promise<void> {
+  await store.set("translateLang", value);
+}
+
 

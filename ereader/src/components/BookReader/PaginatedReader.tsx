@@ -23,6 +23,7 @@ import type {
   LocationDetail,
   ReaderEngineHandle,
 } from "../BookReader";
+import type { SelectionInfo } from "./llm";
 import { resolveBackground } from "./background";
 // registers the <foliate-view> custom element
 import "foliate-js/view.js";
@@ -38,6 +39,8 @@ export interface PaginatedReaderProps {
   fixedLayout: boolean;
   onRelocate: (detail: LocationDetail) => void;
   onContentClick: () => void;
+  // finished text selection inside this engine's flow (or null)
+  onSelection?: (info: SelectionInfo | null) => void;
   onError: (message: string) => void;
 }
 
@@ -122,16 +125,61 @@ export class PaginatedReader
       void (dir > 0 ? view.next() : view.prev());
     };
 
+    // selection reporting and the native context menu inside the iframe:
+    // selection rects live in the iframe viewport and are translated into
+    // main-document coordinates by the frame's offset
+    const reportIframeSelection = () => {
+      const report = this.props.onSelection;
+      const doc = docWindow?.document;
+      if (!report || !doc) return;
+      const sel = doc.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        report(null);
+        return;
+      }
+      const text = sel.toString();
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      const frame = docWindow?.frameElement as HTMLElement | null;
+      const offset = frame?.getBoundingClientRect();
+      const left = rect.left + (offset?.left ?? 0);
+      const top = rect.top + (offset?.top ?? 0);
+      if (!text.trim() || (!rect.width && !rect.height)) {
+        report(null);
+        return;
+      }
+      report({
+        text,
+        left,
+        top,
+        right: left + rect.width,
+        bottom: top + rect.height,
+        width: rect.width,
+        height: rect.height,
+      });
+    };
+    const onIframeContextMenu = (e: Event) => e.preventDefault();
+    const attachDocListeners = (win: Window | null) => {
+      win?.addEventListener("pointerup", reportIframeSelection);
+      win?.addEventListener("keyup", reportIframeSelection);
+      win?.addEventListener("contextmenu", onIframeContextMenu);
+    };
+    const detachDocListeners = (win: Window | null) => {
+      win?.removeEventListener("pointerup", reportIframeSelection);
+      win?.removeEventListener("keyup", reportIframeSelection);
+      win?.removeEventListener("contextmenu", onIframeContextMenu);
+    };
+
     const onRendererLoad = (e: Event) => {
       const win =
         (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
       docWindow?.removeEventListener("wheel", onWheel);
       docWindow?.removeEventListener("click", this.handleContentClick);
+      detachDocListeners(docWindow);
       docWindow = win;
       win?.addEventListener("wheel", onWheel, { passive: false });
       win?.addEventListener("click", this.handleContentClick);
-    };
-    // the view re-dispatches the renderer's `load` with {doc, index} and is
+      attachDocListeners(win);
+    };    // the view re-dispatches the renderer's `load` with {doc, index} and is
     // available before `open()` finishes (the renderer itself is not)
     view.addEventListener("load", onRendererLoad);
 
@@ -177,6 +225,7 @@ export class PaginatedReader
       clearTimeout(wheelResetTimer);
       docWindow?.removeEventListener("wheel", onWheel);
       docWindow?.removeEventListener("click", this.handleContentClick);
+      detachDocListeners(docWindow);
       view.removeEventListener("load", onRendererLoad);
       view.removeEventListener("relocate", onRelocateListener);
       view.remove();

@@ -58,11 +58,21 @@ export function stubScript({
       ...Object.entries(cfg.saved),
     ]);
     const stores = new Map();
+    const callbacks = new Map();
+    let callbackSeq = 0;
     window.__readDirs = [];
     window.__storeSets = [];
+    window.__llmRequests = [];
+    window.__llmCancel = 0;
+    window.__clipboardWrites = [];
+    window.__openedUrls = [];
     window.__TAURI_INTERNALS__ = {
       metadata: {},
-      transformCallback: () => 1,
+      transformCallback: (cb) => {
+        const id = ++callbackSeq;
+        callbacks.set(id, cb);
+        return id;
+      },
       invoke: async (cmd, args = {}) => {
         if (cmd.includes("store|load")) {
           const rid = 100;
@@ -96,7 +106,46 @@ export function stubScript({
           const buf = await resp.arrayBuffer();
           return new Uint8Array(buf);
         }
+        if (cmd.includes("clipboard-manager")) {
+          window.__clipboardWrites.push(args.data ?? args.text ?? "");
+          return null;
+        }
+        if (cmd.includes("opener|open_url") || cmd.includes("opener|open")) {
+          window.__openedUrls.push(args.path ?? args.url ?? "");
+          return null;
+        }
         if (cmd.includes("watch") || cmd.includes("unwatch")) return 1;
+        if (cmd === "llm_status") {
+          return { ready: true, loading: false, busy: false, gpu: false, error: null };
+        }
+        if (cmd === "llm_cancel") {
+          window.__llmCancel += 1;
+          return null;
+        }
+        if (cmd === "llm_generate") {
+          window.__llmRequests.push({ action: args.action, text: args.text, targetLang: args.targetLang ?? null });
+          // per-channel message index: the Channel class queues anything
+          // that does not arrive in exact 0..n order
+          const seqs = new Map();
+          const push = (ev) => {
+            const ch = args.onToken;
+            const id = ch?.id ?? ch?.__TAURI_CHANNEL__?.id;
+            const cb = id != null ? callbacks.get(id) : null;
+            const i = seqs.get(id) ?? 0;
+            seqs.set(id, i + 1);
+            cb?.({ index: i, message: ev });
+          };
+          const words = String(args.text ?? "").split(/\\s+/).filter(Boolean).slice(0, 8);
+          const reply = "STUB ANSWER: " + words.join(" ");
+          push({ type: "status", phase: "ready" });
+          let idx = 0;
+          for (const part of reply.split(/(?<= )/)) {
+            push({ type: "token", text: part });
+            idx += 1;
+          }
+          push({ type: "done", text: reply });
+          return null;
+        }
         return null;
       },
     };

@@ -46,7 +46,7 @@ upstream Tauri template and is not maintained; prefer this file and
 ├── docker-compose.nvidia.yaml      optional NVIDIA GPU override
 ├── Makefile                        Android init/release targets
 ├── docker/
-│   ├── ereader/Dockerfile          Tauri dev image (Rust, Android SDK/NDK)
+│   ├── ereader/Dockerfile          Tauri dev image (Rust, Android SDK/NDK, Vulkan)
 │   └── frontend/Dockerfile         Node/pnpm frontend image
 └── ereader/
     ├── src/
@@ -62,6 +62,8 @@ upstream Tauri template and is not maintained; prefer this file and
     │       ├── FileBrowser.scss / .mobile.scss
     │       ├── ReaderControls.tsx  flow toggle, typography, background
     │       ├── ReaderControls.scss
+    │       ├── SelectionActions.tsx  AI selection menu + streaming panel
+    │       ├── SelectionActions.scss / .mobile.scss
     │       ├── BookReader.tsx      reader shell: parse book, choose engine, chrome
     │       ├── BookReader.scss / .mobile.scss
     │       ├── BookReader/
@@ -69,12 +71,15 @@ upstream Tauri template and is not maintained; prefer this file and
     │       │   ├── PaginatedReader.tsx  foliate paginator wrapper
     │       │   ├── section-dom.ts       section HTML -> DOM + BookSection type
     │       │   ├── flow-metrics.ts      pure fraction/locate/section math
-    │       │   └── background.ts        reading background resolver
+    │       │   ├── background.ts        reading background resolver
+    │       │   └── llm.ts               selection actions client + types
     │       └── books.tsx           extensions, icons, TOC flatten, textScaleCss
     ├── src-tauri/
     │   ├── src/lib.rs              plugins registration
+    │   ├── src/llm.rs              on-device LLM (llama.cpp) engine + commands
     │   ├── capabilities/default.json
-    │   ├── tauri.conf.json         identifier me.ergofox.ereader
+    │   ├── tauri.conf.json         identifier me.ergofox.ereader; bundles the GGUF
+    │   ├── resources/models/      qwen3.5-0.8b-q4_0.gguf (gitignored, fetched by hand)
     │   ├── gen/android/            committed, hand-patched Android project
     │   ├── keystore.jks            gitignored — BACK THIS UP
     │   └── keystore.properties     gitignored — BACK THIS UP
@@ -103,7 +108,7 @@ owned by the host user.
 | Frontend tests | `pnpm build` then `pnpm test:e2e` (see §9) |
 | Single test | `BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/<name>.mjs` |
 | Rust check | `docker compose run --rm --no-deps ereader cargo check` |
-| Android release | `make android-release` |
+| Android release | `make android-release` (fetches the bundled model first, `make model`) |
 
 Notes:
 
@@ -342,8 +347,9 @@ pnpm exec playwright install chromium webkit   # once
 pnpm test:e2e
 ```
 
-- Tests: `nav-check`, `splash-check`, `mobile-toolbar`, `scroll-check`,
-  `deep-walk`, `position-persist`, `refactor-check` (WebKit + Chromium).
+- Tests: `nav-check`, `splash-check`, `mobile-toolbar`, `ai-selection`,
+  `scroll-check`, `deep-walk`, `position-persist`, `refactor-check`
+  (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - Environment: `BASE_URL`, `BROWSER`, `BOOKS_DIR`, `DIST_DIR`, `PORT`,
@@ -372,17 +378,26 @@ pnpm test:e2e
 ## 10. Android
 
 - Identifier: `me.ergofox.ereader`; `minSdk 24`, `targetSdk 37`.
+- `make android-release` builds `--target aarch64 --target armv7` and fetches
+  the bundled LLM model first (`make model`).
+- **Bundled LLM model:** the 563 MB `qwen3.5-0.8b-q4_0.gguf` ships inside the
+  APK via `bundle.resources` in `tauri.conf.json`; the file itself is
+  gitignored (`src-tauri/resources/models/*.gguf`) and is fetched by
+  `make model` (HuggingFace URL in the Makefile). APK assets are not
+  filesystem paths, so `llm.rs` extracts the GGUF once into the app data dir
+  through the JNI AssetManager on first use.
 - `src-tauri/gen/android/` is committed and **hand-patched**:
   - release signing in `app/build.gradle.kts` reads
     `src-tauri/keystore.properties`;
-  - launcher icons are custom;
+  - launcher icons are custom (regenerate with
+    `cargo tauri icon src-tauri/icons/app-icon.png` — it rewrites the
+    mipmap PNGs in place);
   - `MainActivity.kt` applies edge-to-edge system-bar insets and forwards the
     hardware back button to `window.__androidBackHandler`.
 - `make android-init` regenerates the project and would discard these patches.
   Run it only on a fresh checkout that has no `gen/android/`.
-- `make android-release` builds `--target aarch64 --target armv7`.
-- Builds can OOM (exit 137). Build one target at a time and/or set
-  `GRADLE_OPTS=-Xmx2g`.
+- Builds can OOM (exit 137). `android-release` already sets
+  `GRADLE_OPTS=-Xmx2g`; build one target at a time if it still OOMs.
 - The APK is written to:
   `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`
   (or per-ABI directories).
@@ -392,6 +407,23 @@ pnpm test:e2e
 ---
 
 ## 11. Gotchas and known issues
+
+- **Search in the selection menu:** the opener plugin requires a URL opener
+  on the host; the dev image ships `xdg-utils` and the compose service mounts
+  the host runtime dir + session bus (`DBUS_SESSION_BUS_ADDRESS`), so URLs
+  open in the HOST's default browser from inside the container. `llm_generate` raises the cancel flag when a
+  generation is running; `run_generate` then waits (bounded 10 s) and takes
+  the busy slot with a `compare_exchange` guarded by a Drop guard, so a panic
+  can never leave `busy=true` and block all future requests. The prompt is
+  decoded in 256-token chunks so cancel is noticed within one chunk.
+- **LLM thinking mode is disabled by prefill:** the prompt gets an
+  immediately-closed think block appended (`<think>\n\n</think>`) because
+  llama.cpp's template engine cannot pass the `enable_thinking` kwarg. The
+  `ThinkFilter` is only a safety net — and it must cut on char boundaries
+  (a raw byte cut panicked on every Cyrillic answer).
+- **LLM channel ordering:** Tauri `Channel` queues any message whose index
+  does not arrive in exact 0..n order; the test stub therefore keeps a
+  per-channel sequence counter, not a global one.
 
 - **Paginator position carry-over:** see §4. `init()` overwrites the fraction;
   snapshot before calling it.

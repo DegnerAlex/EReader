@@ -15,6 +15,8 @@
  */
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod llm;
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
@@ -30,7 +32,15 @@ pub fn run() {
         // mobile only: SAF-backed folder picker and file access (no-op stubs
         // on desktop)
         .plugin(tauri_plugin_scoped_storage::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        // selection popup: copy selection to the clipboard
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(llm::LlmState::default())
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            llm::llm_status,
+            llm::llm_generate,
+            llm::llm_cancel
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

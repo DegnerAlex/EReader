@@ -81,7 +81,6 @@ RUN mkdir -p /opt/vulkansdk && \
 # ── Android toolchain (Tauri 2 mobile builds) ───────────────────────────────
 # JDK 17 for Gradle, plus unzip for the SDK cmdline-tools archive.
 RUN apt-get install -y openjdk-17-jdk-headless unzip
-
 # Android SDK: commandline tools are laid out as
 # $ANDROID_HOME/cmdline-tools/latest so sdkmanager infers the SDK root.
 ENV ANDROID_HOME=/opt/android-sdk
@@ -108,4 +107,25 @@ ENV PATH="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin:${PATH}"
 RUN rustup target add aarch64-linux-android armv7-linux-androideabi \
                       i686-linux-android x86_64-linux-android && \
     cargo install cargo-ndk --locked
+
+# llama.cpp's Vulkan backend needs SPIRV-Headers with a CMake package config
+# (find_package(SPIRV-Headers CONFIG REQUIRED)); the Debian spirv-headers
+# package ships headers only. Install the upstream repo into /usr/local.
+# Khronos Vulkan-Headers (with vulkan.hpp) go next to them: the Android NDK
+# ships only the C headers, and llama-cpp-sys-2 requires VULKAN_INCLUDE_DIR
+# to point at the C++ ones when cross-compiling the Vulkan backend.
+# Kept last so it does not invalidate the Android SDK layers above.
+RUN git clone --depth 1 https://github.com/KhronosGroup/SPIRV-Headers.git /tmp/spirv-headers && \
+    cmake -S /tmp/spirv-headers -B /tmp/spirv-headers/build -DCMAKE_INSTALL_PREFIX=/usr/local && \
+    cmake --install /tmp/spirv-headers/build && rm -rf /tmp/spirv-headers
+RUN git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers.git /tmp/vulkan-headers && \
+    cmake -S /tmp/vulkan-headers -B /tmp/vulkan-headers/build -DCMAKE_INSTALL_PREFIX=/usr/local && \
+    cmake --install /tmp/vulkan-headers/build && rm -rf /tmp/vulkan-headers
+ENV VULKAN_INCLUDE_DIR=/usr/local/include
+ENV SPIRV_HEADERS_DIR=/usr/local/share/cmake/SPIRV-Headers
+
+# xdg-open for the opener plugin (selection menu → "Search"): with the host
+# session bus mounted (see docker-compose.yaml) this opens the URL in the
+# HOST's default browser instead of failing silently inside the container.
+RUN apt-get update && apt-get install -y xdg-utils && rm -rf /var/lib/apt/lists/*
 

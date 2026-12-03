@@ -40,6 +40,9 @@ services:
     environment:
       - XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}
       - WAYLAND_DISPLAY=${WAYLAND_DISPLAY}
+      # opener plugin ("Search" in the selection menu) talks to the host
+      # session bus so URLs open in the host's default browser
+      - DBUS_SESSION_BUS_ADDRESS=unix:path=${XDG_RUNTIME_DIR:-/run/user/1000}/bus
       # WebKitGTK does not receive file drops on native Wayland; run the
       # webview under XWayland so drag & drop works.
       - GDK_BACKEND=x11
@@ -55,6 +58,9 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:${XDG_RUNTIME_DIR:-/run/user/1000}/${WAYLAND_DISPLAY:-wayland-0}:ro
       - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      # full host runtime dir + session bus: lets the opener plugin
+      # ("Search" in the selection menu) launch the HOST's default browser
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}:${XDG_RUNTIME_DIR:-/run/user/1000}
       - ${XAUTHORITY:-/run/user/1000/.Xauthority}:/root/.Xauthority:ro
       - ./ereader:/srv:cached
       - ~/.local/share/:/root/.local/share/

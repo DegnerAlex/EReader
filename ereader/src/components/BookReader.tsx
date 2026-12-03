@@ -32,8 +32,11 @@ import type {FlatTocItem, TocItem} from "./books";
 import {flattenToc} from "./books";
 import type {ReadingPosition} from "../settings";
 import {ReaderControls} from "./ReaderControls";
+import {SelectionActions} from "./SelectionActions";
 import {SeamlessReader} from "./BookReader/SeamlessReader";
 import {PaginatedReader} from "./BookReader/PaginatedReader";
+import type {AiResult, LlmActionName, SelectionInfo} from "./BookReader/llm";
+import {cancelLlm, runLlm} from "./BookReader/llm";
 import "./BookReader.scss";
 
 export type FlowMode = "scrolled" | "paginated";
@@ -67,6 +70,8 @@ interface BookReaderProps {
     lineHeight: number;
     readingBackground: string;
     progress: number;
+    translateLang: string;
+    onTranslateLang: (lang: string) => void;
     onToggleToc: () => void;
     onToggleControls: () => void;
     onToggleFlow: () => void;
@@ -82,10 +87,13 @@ interface BookReaderProps {
 interface BookReaderState {
     book: FoliateBook;
     fixedLayout: boolean;
+    // finished text selection the AI popup floats over
+    selection: SelectionInfo | null;
+    aiResult: AiResult | null;
 }
 
 export class BookReader extends Component<BookReaderProps, BookReaderState> {
-    state: BookReaderState = {book: null, fixedLayout: false};
+    state: BookReaderState = {book: null, fixedLayout: false, selection: null, aiResult: null};
 
     private _disposed = false;
     private seamlessRef = createRef<SeamlessReader>();
@@ -148,9 +156,86 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         if (this.props.tocOpen) this.props.onToggleToc();
     };
 
+    // ── selection actions (on-device LLM) ───────────────────────────────
+
+    private runSeq = 0;
+    // the text the open result panel is working on: language changes and
+    // panel-open re-runs act on this, not on the current DOM selection
+    private lastSelection: SelectionInfo | null = null;
+
+    private handleSelection = (info: SelectionInfo | null) => {
+        const {aiResult} = this.state;
+        // while a result panel is open, a new selection immediately reruns
+        // the same action on the new text (e.g. translating paragraphs one
+        // after another without touching the menu again)
+        if (info && aiResult && info.text.trim()) {
+            this.runAction(aiResult.action, info);
+            return;
+        }
+        this.setState({selection: info});
+    };
+
+    private runAction = (action: LlmActionName, from?: SelectionInfo, lang?: string) => {
+        const sel = from ?? this.state.selection;
+        if (!sel) return;
+        const seq = ++this.runSeq;
+        this.lastSelection = sel;
+        if (this.state.aiResult?.loading) void cancelLlm();
+        const targetLang = lang ?? this.props.translateLang;
+        this.setState({selection: null, aiResult: {action, text: "", loading: true, error: null}});
+        void (async () => {
+            // accumulate locally: this.state can lag behind the stream
+            let acc = "";
+            try {
+                await runLlm(action, sel.text, (event) => {
+                    if (this._disposed || seq !== this.runSeq) return;
+                    if (event.type === "token") {
+                        acc += event.text;
+                        this.setState({aiResult: {action, text: acc, loading: true, error: null}});
+                    } else if (event.type === "done") {
+                        this.setState({aiResult: {action, text: event.text, loading: false, error: null}});
+                    } else if (event.type === "error") {
+                        if (/cancelled/i.test(event.message)) {
+                            this.setState({aiResult: null});
+                        } else {
+                            this.setState({aiResult: {action, text: "", loading: false, error: event.message}});
+                        }
+                    }
+                }, targetLang);
+            } catch (e) {
+                if (this._disposed || seq !== this.runSeq) return;
+                this.setState({
+                    aiResult: {action, text: "", loading: false, error: String((e as Error)?.message ?? e)},
+                });
+            }
+        })();
+    };
+
+    private changeTranslateLang = (lang: string) => {
+        this.props.onTranslateLang(lang);
+        // rerun whatever the open panel is showing in the new language
+        if (this.state.aiResult && this.lastSelection) {
+            this.runAction(this.state.aiResult.action, this.lastSelection, lang);
+        }
+    };
+
+    private closeResult = () => {
+        if (this.state.aiResult?.loading) void cancelLlm();
+        this.setState({aiResult: null});
+    };
+
     private onKey = (e: KeyboardEvent) => {
         if (e.key === "Escape") {
             e.preventDefault();
+            // Escape peels overlays first: AI panel, selection popup, book
+            if (this.state.aiResult) {
+                this.closeResult();
+                return;
+            }
+            if (this.state.selection) {
+                this.setState({selection: null});
+                return;
+            }
             this.props.onClose();
         } else if (e.key === "ArrowLeft") this.engine?.go(-1);
         else if (e.key === "ArrowRight") this.engine?.go(1);
@@ -159,6 +244,14 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     private goTo = (href: string) => {
         this.engine?.goTo(href);
     };
+
+    componentDidUpdate(prev: BookReaderProps) {
+        // an engine switch moves the selection DOM-wise; the floating menu
+        // would point at a stale spot
+        if (prev.flowMode !== this.props.flowMode && this.state.selection) {
+            this.setState({selection: null});
+        }
+    }
 
     render() {
         const {
@@ -190,6 +283,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             readingBackground,
             onRelocate: this.handleRelocate,
             onContentClick: this.handleContentClick,
+            onSelection: this.handleSelection,
             onError: this.fail,
         };
         return (
@@ -298,6 +392,16 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                         </div>
                     </footer>
                 )}
+
+                <SelectionActions
+                    selection={this.state.selection}
+                    result={this.state.aiResult}
+                    translateLang={this.props.translateLang}
+                    onAction={this.runAction}
+                    onCloseResult={this.closeResult}
+                    onTranslateLang={this.changeTranslateLang}
+                    onDismiss={() => this.setState({selection: null})}
+                />
             </>
         );
     }

@@ -27,3 +27,6 @@ playwright-report/
 *.njsproj
 *.sln
 *.sw?
+
+# Bundled LLM model (563 MB GGUF) — fetched by hand, never committed
+src-tauri/resources/models/*.gguf

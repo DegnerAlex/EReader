@@ -28,6 +28,7 @@ import type {
   ReaderEngineHandle,
 } from "../BookReader";
 import type { BookSection } from "./section-dom";
+import type { SelectionInfo } from "./llm";
 import { resolveBackground } from "./background";
 import { buildSectionEl } from "./section-dom";
 import { createFlowMetrics, sectionAt } from "./flow-metrics";
@@ -42,6 +43,8 @@ export interface SeamlessReaderProps {
   readingBackground: string;
   onRelocate: (detail: LocationDetail) => void;
   onContentClick: () => void;
+  // finished text selection inside this engine's flow (or null)
+  onSelection?: (info: SelectionInfo | null) => void;
   onError: (message: string) => void;
 }
 
@@ -373,6 +376,51 @@ export class SeamlessReader
     };
     container.addEventListener("click", onClick);
     disposers.push(() => container.removeEventListener("click", onClick));
+
+    // ── text selection → floating AI menu ──────────────────────────────
+    // reported on gesture end (pointer/keyboard), not on every
+    // selectionchange while the drag is still moving
+    const reportSelection = () => {
+      const report = this.props.onSelection;
+      if (!report) return;
+      const sel = document.getSelection();
+      if (
+        !sel ||
+        sel.rangeCount === 0 ||
+        sel.isCollapsed ||
+        !container.contains(sel.anchorNode) ||
+        !container.contains(sel.focusNode)
+      ) {
+        report(null);
+        return;
+      }
+      const text = sel.toString();
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (!text.trim() || (!rect.width && !rect.height)) {
+        report(null);
+        return;
+      }
+      report({
+        text,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      });
+    };
+    // the embedded WebKitGTK pops its native context menu on right-click;
+    // the AI menu replaces it inside the reading area
+    const onContextMenu = (e: Event) => e.preventDefault();
+    container.addEventListener("pointerup", reportSelection);
+    container.addEventListener("keyup", reportSelection);
+    container.addEventListener("contextmenu", onContextMenu);
+    disposers.push(() => {
+      container.removeEventListener("pointerup", reportSelection);
+      container.removeEventListener("keyup", reportSelection);
+      container.removeEventListener("contextmenu", onContextMenu);
+    });
 
     // initial window and position restore (after an engine switch or
     // opening a book with a previously saved position)

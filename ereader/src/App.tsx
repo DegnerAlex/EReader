@@ -27,6 +27,7 @@ import {
   getTocOpen,
   getDateSort,
   getDeepScan,
+  getTranslateLang,
   saveFolder,
   saveFolderHandle,
   saveLineHeight,
@@ -37,12 +38,14 @@ import {
   saveDeepScan,
   saveTextScale,
   saveTocOpen,
+  saveTranslateLang,
   type ReadingPosition,
 } from "./settings";
 import { isEbook, joinPath } from "./components/books";
 import type { FlatTocItem } from "./components/books";
 import type { SortDir } from "./components/FileBrowser";
 import { FileBrowser, type FileEntry } from "./components/FileBrowser";
+import { TRANSLATE_LANGUAGES } from "./components/SelectionActions";
 import {
   isMobile,
   pickFolder,
@@ -80,6 +83,7 @@ interface AppState {
   nameSort: SortDir;
   dateSort: SortDir;
   deepScan: boolean;
+  translateLang: string;
 }
 
 class App extends Component<Record<string, never>, AppState> {
@@ -102,6 +106,7 @@ class App extends Component<Record<string, never>, AppState> {
     nameSort: "asc",
     dateSort: "off",
     deepScan: false,
+    translateLang: "English",
   };
 
   private position: ReadingPosition = {};
@@ -165,6 +170,12 @@ class App extends Component<Record<string, never>, AppState> {
     void getNameSort().then((value) => this.setState({ nameSort: value }));
     void getDateSort().then((value) => this.setState({ dateSort: value }));
     void getDeepScan().then((value) => this.setState({ deepScan: value }));
+    void getTranslateLang().then((lang) => {
+      // only accept languages the picker actually offers
+      if (lang && TRANSLATE_LANGUAGES.includes(lang)) {
+        this.setState({translateLang: lang});
+      }
+    });
   }
 
   componentWillUnmount() {
@@ -552,6 +563,7 @@ class App extends Component<Record<string, never>, AppState> {
       readingBackground,
       progress,
       savedPosition,
+      translateLang,
     } = this.state;
     // top bar shows the picked root name + the relative dir on mobile
     const folderDisplay = mobile
@@ -578,6 +590,11 @@ class App extends Component<Record<string, never>, AppState> {
             lineHeight={lineHeight}
             readingBackground={readingBackground}
             progress={progress}
+            translateLang={translateLang}
+            onTranslateLang={(lang) => {
+              this.setState({ translateLang: lang });
+              void saveTranslateLang(lang);
+            }}
             onToggleToc={() => {
               const next = !tocOpen;
               this.setState({ tocOpen: next });

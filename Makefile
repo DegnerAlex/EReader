@@ -21,14 +21,29 @@
 # Release build:
 #     make android-release
 
-.PHONY: android-init android-release
+.PHONY: android-init model android-release
 
 # release apk for the 64-bit ARM devices; add more targets as needed,
 # e.g. `--target aarch64 --target armv7`
 ANDROID_TARGETS := --target aarch64 --target armv7
 
+# The bundled on-device LLM (Qwen3.5-0.8B, Q4_0 GGUF, 563 MB) is gitignored;
+# fetch it so `bundle.resources` ships it inside the APK. Skipped when the
+# file is already in place.
+MODEL_FILE := ereader/src-tauri/resources/models/qwen3.5-0.8b-q4_0.gguf
+MODEL_URL := https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_0.gguf
+
+model:
+	@test -f "$(MODEL_FILE)" || { \
+		echo "fetching the bundled LLM model (563 MB)..."; \
+		mkdir -p $(dir $(MODEL_FILE)); \
+		curl -fL --retry 3 -o "$(MODEL_FILE)" "$(MODEL_URL)"; \
+	}
+
 android-init:
 	docker compose run --rm ereader cargo tauri android init
 
-android-release:
-	docker compose run --rm ereader cargo tauri android build $(ANDROID_TARGETS)
+# GRADLE_OPTS keeps the Gradle daemon from OOMing (exit 137) on this box.
+android-release: model
+	docker compose run --rm ereader sh -c \
+		"GRADLE_OPTS=-Xmx2g cargo tauri android build $(ANDROID_TARGETS)"
