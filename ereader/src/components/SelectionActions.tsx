@@ -42,6 +42,9 @@ interface SelectionActionsProps {
     selection: SelectionInfo | null;
     result: AiResult | null;
     translateLang: string;
+    // the panel body matches the book text size
+    textScale: number;
+    lineHeight: number;
     onAction: (action: LlmActionName) => void;
     onCloseResult: () => void;
     onTranslateLang: (lang: string) => void;
@@ -55,6 +58,10 @@ interface SelectionActionsState {
     adjust: {dx: number; dy: number};
     // translate panel: language chips expanded?
     langOpen: boolean;
+    // result panel position while the user drags it by the header
+    // (null = default anchored bottom-right)
+    pos: {x: number; y: number} | null;
+    dragging: boolean;
 }
 
 // languages offered in the translate popup (0.8B model: keep the list short)
@@ -80,9 +87,12 @@ const ACTIONS: Array<{action: LlmActionName; label: string; icon: JSX.Element}> 
 ];
 
 export class SelectionActions extends Component<SelectionActionsProps, SelectionActionsState> {
-    state: SelectionActionsState = {adjust: {dx: 0, dy: 0}, langOpen: false};
+    state: SelectionActionsState = {adjust: {dx: 0, dy: 0}, langOpen: false, pos: null, dragging: false};
 
     private menuRef: HTMLDivElement | null = null;
+    private headRef: HTMLDivElement | null = null;
+    private dragState: {dx: number; dy: number} | null = null;
+    private panelSize: {w: number; h: number} = {w: 0, h: 0};
 
     componentDidMount() {
         this.fitMenu();
@@ -102,7 +112,66 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
         if (this.state.langOpen && (prevAction !== nextAction || !this.props.result)) {
             this.setState({langOpen: false});
         }
+        // a fresh panel (opened or switched action) drops back to its anchor
+        if ((!prev.result && this.props.result) || (prevAction !== nextAction && this.props.result)) {
+            if (this.state.pos) this.setState({pos: null});
+        }
+        this.syncDragListeners();
     }
+
+    // ── result panel dragging (touch works too; the panel is pinned to the
+    // window bounds while dragged) ────────────────────────────────────────
+
+    private syncDragListeners() {
+        const head = this.headRef;
+        if (!head || !this.props.result) return;
+        if (!head.onpointerdown) {
+            head.addEventListener("pointerdown", this.onDragStart);
+            head.addEventListener("pointermove", this.onDragMove);
+            head.addEventListener("pointerup", this.onDragEnd);
+            head.addEventListener("pointercancel", this.onDragEnd);
+        }
+    }
+
+    private onDragStart = (e: PointerEvent) => {
+        if ((e.target as HTMLElement).closest("button")) return;
+        const panel = this.headRef?.parentElement;
+        if (!panel) return;
+        const rect = panel.getBoundingClientRect();
+        this.panelSize = {w: rect.width, h: rect.height};
+        this.dragState = {dx: e.clientX - rect.left, dy: e.clientY - rect.top};
+        this.headRef?.setPointerCapture(e.pointerId);
+        this.setState({dragging: true});
+    };
+
+    // the panel is a full-width sheet inside these breakpoints
+    private isSheetBreakpoint() {
+        return window.matchMedia("(max-width: 500px)").matches
+            || window.matchMedia("(max-height: 500px)").matches;
+    }
+
+    private onDragMove = (e: PointerEvent) => {
+        if (!this.dragState) return;
+        // mobile sheet: the panel always spans the full screen width, so
+        // dragging only moves it vertically
+        const x = this.isSheetBreakpoint()
+            ? 8
+            : Math.min(
+                Math.max(e.clientX - this.dragState.dx, 8),
+                window.innerWidth - this.panelSize.w - 8,
+            );
+        const y = Math.min(
+            Math.max(e.clientY - this.dragState.dy, 8),
+            window.innerHeight - this.panelSize.h - 8,
+        );
+        this.setState({pos: {x, y}});
+    };
+
+    private onDragEnd = () => {
+        if (!this.dragState) return;
+        this.dragState = null;
+        this.setState({dragging: false});
+    };
 
     // keep the popup inside the window no matter where the selection is
     // (including selections that end below the fold): measure the rendered
@@ -169,8 +238,18 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
                     </div>
                 )}
                 {result && (
-                    <div className={"ai-result" + (result.loading ? " loading" : "")}>
-                        <div className="ai-result-head">
+                    <div
+                        className={"ai-result"
+                            + (result.loading ? " loading" : "")
+                            + (this.state.dragging ? " dragging" : "")}
+                        style={this.panelStyle()}
+                    >
+                        <div
+                            className="ai-result-head"
+                            ref={(el) => {
+                                this.headRef = el;
+                            }}
+                        >
                             <span className="ai-result-title">
                                 {aiTitle(result.action)}
                             </span>
@@ -222,8 +301,30 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
         );
     }
 
-    private handleCopy = (text: string) => {
-        void (async () => {
+    // panel style: dragged position (or the CSS anchor) plus the body
+    // typography synced to the book text. Inside the sheet breakpoints the
+    // horizontal anchor stays in the stylesheet (equal side insets), so only
+    // the vertical position is set inline.
+    private panelStyle(): JSX.CSSProperties | undefined {
+        const style: Record<string, string> = {
+            "--ai-body-size": `${16 * this.props.textScale}px`,
+            "--ai-body-line": String(this.props.lineHeight),
+        };
+        if (this.state.pos) {
+            if (this.isSheetBreakpoint()) {
+                style.top = `${this.state.pos.y}px`;
+                style.bottom = "auto";
+            } else {
+                style.left = `${this.state.pos.x}px`;
+                style.top = `${this.state.pos.y}px`;
+                style.right = "auto";
+                style.bottom = "auto";
+            }
+        }
+        return style as JSX.CSSProperties;
+    }
+
+    private handleCopy = (text: string) => {        void (async () => {
             try {
                 await writeText(text);
             } catch (e) {
@@ -243,6 +344,8 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
     };
 
     private menuStyle(selection: SelectionInfo): JSX.CSSProperties {
+        const {adjust} = this.state;
+        const shift = `translate(${adjust.dx}px, ${adjust.dy}px)`;
         const half = 75; // approx half the popup width, keeps it on screen
         const x = Math.min(
             Math.max(selection.left + selection.width / 2, half + MENU_MARGIN),
@@ -255,11 +358,10 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
         const base = selection.top > estHeight
             ? {top: `${Math.max(MENU_MARGIN, selection.top - MENU_MARGIN)}px`, transform: "translate(-50%, -100%)"}
             : {top: `${selection.bottom + MENU_MARGIN}px`, transform: "translate(-50%, 0)"};
-        const {adjust} = this.state;
         return {
             left: `${x}px`,
             ...base,
-            transform: `${base.transform} translate(${adjust.dx}px, ${adjust.dy}px)`,
+            transform: `${base.transform} ${shift}`,
         } as JSX.CSSProperties;
     }
 }

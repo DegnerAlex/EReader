@@ -14,16 +14,19 @@
  * limitations under the License.
  */
 
-// Mobile overrides: the result panel turns into a bottom sheet; the menu
-// stays a near-selection popup — fitMenu() clamps it into the window on
-// small screens as well. Both orientations.
+// Mobile overrides: the result panel (translation popup) turns into a full
+// width bottom sheet, the selection menu stays a compact near-selection
+// popup clamped by fitMenu(). Both orientations.
 
 @media (orientation: portrait) and (max-width: 500px) {
-  .ai-result {
-    left: 0;
-    right: 0;
+  // html prefix beats the base rule: @use orders this file before it
+  html .ai-result {
+    // equal side insets; vertical drag sets top/bottom inline only, so the
+    // horizontal anchor stays in the stylesheet
+    left: 8px;
+    right: 8px;
     bottom: 0;
-    width: 100vw;
+    width: auto;
     max-height: 55vh;
     border-radius: 16px 16px 0 0;
     border-bottom: none;
@@ -31,11 +34,11 @@
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
-  .ai-result {
-    left: 0;
-    right: 0;
+  html .ai-result {
+    left: 8px;
+    right: 8px;
     bottom: 0;
-    width: 100vw;
+    width: auto;
     max-height: 62vh;
     border-radius: 16px 16px 0 0;
     border-bottom: none;

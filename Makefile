@@ -23,9 +23,10 @@
 
 .PHONY: android-init model android-release
 
-# release apk for the 64-bit ARM devices; add more targets as needed,
-# e.g. `--target aarch64 --target armv7`
-ANDROID_TARGETS := --target aarch64 --target armv7
+# release apk for 64-bit ARM devices. armv7 is not built: llama.cpp's
+# Vulkan backend does not cross-compile for 32-bit ARM, and a device with
+# 4 GB of RAM (the minimum for the bundled 563 MB model) is aarch64 anyway.
+ANDROID_TARGETS := --target aarch64
 
 # The bundled on-device LLM (Qwen3.5-0.8B, Q4_0 GGUF, 563 MB) is gitignored;
 # fetch it so `bundle.resources` ships it inside the APK. Skipped when the

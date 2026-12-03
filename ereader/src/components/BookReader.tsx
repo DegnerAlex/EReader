@@ -397,6 +397,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                     selection={this.state.selection}
                     result={this.state.aiResult}
                     translateLang={this.props.translateLang}
+                    textScale={this.props.textScale}
+                    lineHeight={this.props.lineHeight}
                     onAction={this.runAction}
                     onCloseResult={this.closeResult}
                     onTranslateLang={this.changeTranslateLang}

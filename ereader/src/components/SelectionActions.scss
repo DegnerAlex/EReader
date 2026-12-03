@@ -83,11 +83,14 @@
   overflow: hidden;
 }
 
+// the header is the drag handle
 .ai-result-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 10px 10px 6px 16px;
+  cursor: grab;
+  touch-action: none;
 
   .ai-result-title {
     font-weight: 600;
@@ -183,8 +186,10 @@
 .ai-result-body {
   padding: 2px 16px 14px;
   overflow-y: auto;
-  font-size: 14px;
-  line-height: 1.55;
+  // matches the book text: BookReader feeds 16 * textScale + lineHeight in
+  // as CSS variables so the answer reads at the reader's chosen size
+  font-size: var(--ai-body-size, 16px);
+  line-height: var(--ai-body-line, 1.55);
   color: var(--md-on-surface);
   white-space: pre-wrap;
   user-select: text;

@@ -274,15 +274,16 @@ fn extract_model_from_asset(
     out_path: &PathBuf,
     emit: &dyn Fn(LlmEvent),
 ) -> Result<(), String> {
+    use std::fs;
     use std::io::Write;
     use jni::objects::{JObject, JValue};
-    use jni::{JNIEnv, JavaVM};
+    use jni::JavaVM;
 
     if out_path.exists() {
         return Ok(());
     }
 
-    let actx = unsafe { ndk_context::android_context() };
+    let actx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(actx.vm().cast()) }
         .map_err(|e| format!("no JavaVM: {e}"))?;
     let mut env = vm
@@ -306,9 +307,9 @@ fn extract_model_from_asset(
         .call_method(&stream, "available", "()I", &[])
         .and_then(|v| v.i())
         .unwrap_or(0);
-    let buf_len = 256 * 1024;
+    let buf_len: usize = 256 * 1024;
     let jbuf = env
-        .new_byte_array(buf_len)
+        .new_byte_array(i32::try_from(buf_len).map_err(|e| format!("buffer too big: {e}"))?)
         .map_err(|e| format!("no byte array: {e}"))?;
 
     if let Some(parent) = out_path.parent() {
@@ -317,6 +318,8 @@ fn extract_model_from_asset(
     let mut file = fs::File::create(out_path).map_err(|e| format!("cannot create file: {e}"))?;
 
     let mut written: i64 = 0;
+    // JNI byte arrays are jbyte (i8); convert into a u8 scratch for std::fs
+    let mut jscratch = vec![0i8; buf_len];
     let mut scratch = vec![0u8; buf_len];
     loop {
         let n = env
@@ -327,8 +330,11 @@ fn extract_model_from_asset(
             break;
         }
         let n = usize::try_from(n).unwrap_or(0);
-        env.get_byte_array_region(&jbuf, 0, &mut scratch[..n])
+        env.get_byte_array_region(&jbuf, 0, &mut jscratch[..n])
             .map_err(|e| format!("array copy failed: {e}"))?;
+        for (dst, src) in scratch[..n].iter_mut().zip(jscratch[..n].iter()) {
+            *dst = *src as u8;
+        }
         file.write_all(&scratch[..n]).map_err(|e| format!("write failed: {e}"))?;
         written += i64::try_from(n).unwrap_or(0);
         if total > 0 && written % (8 * buf_len as i64) < buf_len as i64 {
@@ -338,8 +344,7 @@ fn extract_model_from_asset(
             });
         }
     }
-    file.flush().ok();
-    env.call_method(&stream, "close", "()V", &[]).ok();
+    file.flush().ok();    env.call_method(&stream, "close", "()V", &[]).ok();
 
     if written == 0 {
         return Err("asset was empty".into());
