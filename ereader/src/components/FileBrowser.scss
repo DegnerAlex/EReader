@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@use "FileBrowser.mobile";
+@use "FileBrowser.mobile" as *;
 
 // ── file browser screen ────────────────────────────────────────────────────
 
@@ -119,3 +119,6 @@
   color: var(--md-on-surface-variant);
   text-align: center;
 }
+
+// mobile overrides emit last: they win the cascade
+@include mobile-overrides;

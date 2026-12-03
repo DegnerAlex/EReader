@@ -13,20 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// mobile phones, both orientations (portrait: width up to 500px,
-// landscape: height up to 500px)
-@media (orientation: portrait) and (max-width: 500px),
-  (orientation: landscape) and (max-height: 500px) {
+// emitted last by the component stylesheet (mixin), so these rules
+// come after the base ones and win the cascade at equal specificity
+@mixin mobile-overrides {
+  // mobile phones, both orientations (portrait: width up to 500px,
+  // landscape: height up to 500px)
+  @media (orientation: portrait) and (max-width: 500px),
+    (orientation: landscape) and (max-height: 500px) {
 
-  html .file-row {
-    gap: 0;
-    padding: 0.4rem 0;
+    html .file-row {
+      gap: 0;
+      padding: 0.4rem 0;
 
-    .file-name {
-      padding-left: 0;
-      padding-right: 0;
+      .file-name {
+        padding-left: 0;
+        padding-right: 0;
+      }
     }
+
   }
-
 }
-

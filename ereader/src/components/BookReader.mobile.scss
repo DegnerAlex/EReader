@@ -13,44 +13,47 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// emitted last by the component stylesheet (mixin), so these rules
+// come after the base ones and win the cascade at equal specificity
+@mixin mobile-overrides {
+  // mobile phones, both orientations (portrait: width up to 500px,
+  // landscape: height up to 500px): the title sits in the middle of the
+  // free space between the toc button and the gear, i.e. exactly on the
+  // line connecting them
+  @media (orientation: portrait) and (max-width: 500px),
+    (orientation: landscape) and (max-height: 500px) {
+    html .navbar.topbar {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
 
-// mobile phones, both orientations (portrait: width up to 500px,
-// landscape: height up to 500px): the title sits in the middle of the
-// free space between the toc button and the gear, i.e. exactly on the
-// line connecting them
-@media (orientation: portrait) and (max-width: 500px),
-  (orientation: landscape) and (max-height: 500px) {
-  html .navbar.topbar {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
+      .navbar-brand {
+        flex: none;
+      }
 
-    .navbar-brand {
-      flex: none;
-    }
+      .book-title {
+        position: static;
+        transform: none;
+        // grow into the free space so the gear is pushed to the right edge
+        // and the title stays centered between the toc and the gear
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: none;
+        margin: 0;
+        text-align: center;
+      }
 
-    .book-title {
-      position: static;
-      transform: none;
-      // grow into the free space so the gear is pushed to the right edge
-      // and the title stays centered between the toc and the gear
-      flex: 1 1 auto;
-      min-width: 0;
-      max-width: none;
-      margin: 0;
-      text-align: center;
-    }
-
-    .gear-slot {
-      position: static;
-      transform: none;
-      flex: none;
-      right: auto;
-      top: auto;
-      // the base rule zeroes the padding for desktop absolute positioning;
-      // on mobile restore the navbar-item padding so the gear keeps the
-      // same 12px inset as the back button on the opposite side
-      padding: 0.5rem 0.75rem;
+      .gear-slot {
+        position: static;
+        transform: none;
+        flex: none;
+        right: auto;
+        top: auto;
+        // the base rule zeroes the padding for desktop absolute positioning;
+        // on mobile restore the navbar-item padding so the gear keeps the
+        // same 12px inset as the back button on the opposite side
+        padding: 0.5rem 0.75rem;
+      }
     }
   }
 }

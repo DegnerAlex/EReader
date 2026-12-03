@@ -13,34 +13,34 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+// emitted last by the component stylesheet (mixin), so these rules
+// come after the base ones and win the cascade at equal specificity
+@mixin mobile-overrides {
+  // Mobile overrides: the result panel (translation popup) turns into a
+  // bottom sheet with equal side insets; the selection menu stays a compact
+  // near-selection popup clamped by fitMenu(). Both orientations.
 
-// Mobile overrides: the result panel (translation popup) turns into a full
-// width bottom sheet, the selection menu stays a compact near-selection
-// popup clamped by fitMenu(). Both orientations.
-
-@media (orientation: portrait) and (max-width: 500px) {
-  // html prefix beats the base rule: @use orders this file before it
-  html .ai-result {
-    // equal side insets; vertical drag sets top/bottom inline only, so the
-    // horizontal anchor stays in the stylesheet
-    left: 8px;
-    right: 8px;
-    bottom: 0;
-    width: auto;
-    max-height: 55vh;
-    border-radius: 16px 16px 0 0;
-    border-bottom: none;
+  @media (orientation: portrait) and (max-width: 500px) {
+    .ai-result {
+      // equal side insets; vertical drag sets top/bottom inline only, so the
+      // horizontal anchor stays in the stylesheet
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      width: auto;
+      max-height: 55vh;
+      border-radius: 16px;
+    }
   }
-}
 
-@media (orientation: landscape) and (max-height: 500px) {
-  html .ai-result {
-    left: 8px;
-    right: 8px;
-    bottom: 0;
-    width: auto;
-    max-height: 62vh;
-    border-radius: 16px 16px 0 0;
-    border-bottom: none;
+  @media (orientation: landscape) and (max-height: 500px) {
+    .ai-result {
+      left: 8px;
+      right: 8px;
+      bottom: 0;
+      width: auto;
+      max-height: 62vh;
+      border-radius: 16px;
+    }
   }
 }

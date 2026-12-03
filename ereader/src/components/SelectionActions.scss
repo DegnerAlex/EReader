@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@use "SelectionActions.mobile";
+@use "SelectionActions.mobile" as *;
 
 // vertical popup shown over the reading area right after a text selection;
 // every item is an icon + label row; no min-width — the popup shrinks to the
@@ -212,3 +212,6 @@
     visibility: hidden;
   }
 }
+
+// mobile overrides emit last: they win the cascade
+@include mobile-overrides;

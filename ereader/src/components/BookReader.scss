@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-@use "BookReader.mobile";
+@use "BookReader.mobile" as *;
 
 // ── book reader screen ─────────────────────────────────────────────────────
 
@@ -288,3 +288,6 @@ foliate-view {
     }
   }
 }
+
+// mobile overrides emit last: they win the cascade
+@include mobile-overrides;

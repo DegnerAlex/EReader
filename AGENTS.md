@@ -286,7 +286,10 @@ not do it casually; the user has lost saved state this way before.
 - SCSS uses `@use "..." as *`, never `@import`. Because `@use` changes
   specificity, global overrides often need `html:root` or `html .selector`.
 - One `<ComponentName>.scss` per component; shared/global rules stay in
-  `App.scss`. Mobile overrides live in `<ComponentName>.mobile.scss`.
+  `App.scss`. Mobile overrides live in `<ComponentName>.mobile.scss` as a
+  `mobile-overrides` mixin that the component stylesheet includes at the very
+  bottom — `@use` orders used modules first, so emitting them last is what
+  makes them win the cascade at equal specificity.
 - Keep semantic token names when deduplicating. Remove dead rules rather than
   leaving both old and new spellings.
 
