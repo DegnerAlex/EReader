@@ -23,7 +23,7 @@
 
 .PHONY: android-init android-release android-release-aarch64 android-release-armv7 \
 	android-release-i686 android-release-x86_64 linux-release appimage deb rpm \
-	clean-bundles release release-create release-upload release-tag version
+	clean-bundles release release-create release-upload release-tag version upload
 
 # Release APKs for every ABI Tauri supports:
 #   aarch64 (arm64-v8a), armv7 (armeabi-v7a), i686 (x86), x86_64
@@ -182,3 +182,6 @@ release-upload:
 
 # create the release and upload the bundles in one go
 release: release-create release-upload
+
+# short alias for release-upload
+upload: release-upload
