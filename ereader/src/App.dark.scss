@@ -131,6 +131,27 @@ html.mobile .reader-footer {
   }
 }
 
+// flat inactive buttons in the two top bars (file list + reader): no tonal
+// fill on the surface bar, state layers on hover/press only; the active
+// (is-primary) toggles keep the accent tint from the rule below
+.app .navbar.topbar .button:not(.is-primary) {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--md-on-surface);
+
+  &:hover {
+    background-color: color-mix(in srgb, var(--md-primary) 8%, transparent);
+    border-color: transparent;
+    color: var(--md-on-surface);
+  }
+
+  &:active,
+  &.is-active {
+    background-color: color-mix(in srgb, var(--md-primary) 16%, transparent);
+    color: var(--md-on-surface);
+  }
+}
+
 .app .button.is-primary,
 .app .button.is-info {
   // flat: the state is shown by a stronger state layer and accent text

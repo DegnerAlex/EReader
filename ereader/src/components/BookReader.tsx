@@ -186,16 +186,38 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         const targetLang = lang ?? this.props.translateLang;
         this.setState({selection: null, aiResult: {action, text: "", loading: true, error: null}});
         void (async () => {
-            // accumulate locally: this.state can lag behind the stream
+            // accumulate locally: this.state can lag behind the stream.
+            // The backend trims the final text (llm.rs `out.trim()`), so
+            // live whitespace handling must match it or the panel height
+            // visibly jumps the moment generation finishes
             let acc = "";
+            let pendingWs = "";
+            const applyPiece = (piece: string) => {
+                // drop the model's leading whitespace before the first
+                // visible character (it would render as blank lines and
+                // then collapse away at done)
+                if (!acc && !pendingWs) {
+                    piece = piece.replace(/^\s+/, "");
+                    if (!piece) return;
+                }
+                // hold back a trailing whitespace run: it only becomes real
+                // text if a non-whitespace token follows, otherwise the
+                // final trim would remove it
+                const visible = piece.replace(/\s+$/, "");
+                const ws = piece.slice(visible.length);
+                acc += pendingWs + visible;
+                pendingWs = ws;
+            };
             try {
                 await runLlm(action, sel.text, (event) => {
                     if (this._disposed || seq !== this.runSeq) return;
                     if (event.type === "token") {
-                        acc += event.text;
+                        applyPiece(event.text);
                         this.setState({aiResult: {action, text: acc, loading: true, error: null}});
                     } else if (event.type === "done") {
-                        this.setState({aiResult: {action, text: event.text, loading: false, error: null}});
+                        // the backend already trims: identical to what the
+                        // stream showed, so the panel never reflows here
+                        this.setState({aiResult: {action, text: acc || event.text, loading: false, error: null}});
                     } else if (event.type === "error") {
                         if (/cancelled/i.test(event.message)) {
                             this.setState({aiResult: null});

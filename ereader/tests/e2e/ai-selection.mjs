@@ -250,8 +250,33 @@ await page.evaluate(() => {
 });
 await page.waitForSelector(".ai-menu", {timeout: 3000});
 
+// record the panel height on every stream update, so the "done" moment can
+// be checked for a reflow jump
+await page.evaluate(() => {
+  window.__panelHeights = [];
+  new MutationObserver(() => {
+    const p = document.querySelector(".ai-result");
+    if (p) {
+      window.__panelHeights.push({
+        h: Math.round(p.getBoundingClientRect().height),
+        loading: p.classList.contains("loading"),
+      });
+    }
+  }).observe(document.body, {
+    subtree: true, childList: true, characterData: true, attributes: true,
+  });
+});
+
 await page.click(".ai-menu-btn:first-child");
 await page.waitForSelector(".ai-result", {timeout: 3000});
+// the stub now streams with real delays: wait for the generation to finish
+await page.waitForFunction(
+    () => {
+        const p = document.querySelector(".ai-result");
+        return !!p && !p.classList.contains("loading");
+    },
+    {timeout: 15000},
+);
 const result = await page.evaluate(() => ({
   title: document.querySelector(".ai-result-title").textContent,
   body: document.querySelector(".ai-result-body").textContent,
@@ -263,6 +288,29 @@ if (!result.body.startsWith("STUB ANSWER:")) {
   check.fail("streamed answer missing, got: " + result.body.slice(0, 40));
 } else {
   check.ok("stub answer streamed into the panel");
+}
+
+// the panel size must not jump when generation finishes: the streamed text
+// is rendered without the whitespace the backend trims at done, so the last
+// streaming frame and the final frame have the same height
+const heights = await page.evaluate(() => {
+  const loading = window.__panelHeights.filter((e) => e.loading);
+  return {
+    lastStreaming: loading.length ? loading[loading.length - 1].h : null,
+    final: Math.round(
+      document.querySelector(".ai-result").getBoundingClientRect().height,
+    ),
+  };
+});
+if (
+  heights.lastStreaming == null ||
+  Math.abs(heights.lastStreaming - heights.final) > 1
+) {
+  check.fail(
+    `panel height jumped at done: ${JSON.stringify(heights)}`,
+  );
+} else {
+  check.ok(`panel height stable at done (${heights.final}px)`);
 }
 if (result.request?.action !== "explain") {
   check.fail("wrong backend action: " + JSON.stringify(result.request));
@@ -343,6 +391,13 @@ await page.evaluate(() => {
 await page.waitForSelector(".ai-menu", {timeout: 3000});
 await page.click(".ai-menu-btn:nth-child(3)");
 await page.waitForSelector(".ai-result", {timeout: 3000});
+await page.waitForFunction(
+    () => {
+        const p = document.querySelector(".ai-result");
+        return !!p && !p.classList.contains("loading");
+    },
+    {timeout: 15000},
+);
 const second = await page.evaluate(() => ({
   title: document.querySelector(".ai-result-title").textContent,
   request: window.__llmRequests?.[1],
@@ -369,7 +424,15 @@ const third = await page.evaluate(() => {
     .dispatchEvent(new PointerEvent("pointerup", {bubbles: true}));
   return window.__llmRequests?.[2];
 });
-await page.waitForTimeout(300);
+// rerun is async: wait until the second generation finished streaming
+await page.waitForFunction(
+    () => {
+        const p = document.querySelector(".ai-result");
+        return !!p && !p.classList.contains("loading") &&
+            document.querySelector(".ai-result-body")?.textContent.startsWith("STUB ANSWER:");
+    },
+    {timeout: 15000},
+);
 const thirdResult = await page.evaluate(() => ({
   title: document.querySelector(".ai-result-title").textContent,
   body: document.querySelector(".ai-result-body").textContent,

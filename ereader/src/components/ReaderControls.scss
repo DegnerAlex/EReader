@@ -31,6 +31,26 @@
   margin: 0 auto;
   justify-content: flex-end;
 
+  // flat (ghost) buttons: no tonal fill while inactive — the strip already
+  // sits on a surface-container bar; state layers show on hover/press only
+  html & .button {
+    background: transparent;
+    border-color: transparent;
+    color: var(--md-on-surface);
+
+    &:hover {
+      background: color-mix(in srgb, var(--md-primary) 8%, transparent);
+      border-color: transparent;
+      color: var(--md-on-surface);
+    }
+
+    &:active,
+    &.is-active {
+      background: color-mix(in srgb, var(--md-primary) 16%, transparent);
+      color: var(--md-on-surface);
+    }
+  }
+
   .button {
     margin: 0;
   }

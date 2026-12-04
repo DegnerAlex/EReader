@@ -209,10 +209,15 @@
   }
 }
 
-// pulsing caret while the model is still streaming
+// pulsing caret while the model is still streaming. Zero-width inline box:
+// the glyph paints outside its (empty) layout box, so the caret can never
+// wrap to its own line or change the panel size when it disappears at done
 .ai-result.loading .ai-result-body::after {
   content: "▍";
-  margin-left: 2px;
+  display: inline-block;
+  width: 0;
+  overflow: visible;
+  margin-left: 0;
   color: var(--md-primary);
   animation: ai-caret 1s steps(2, start) infinite;
 }

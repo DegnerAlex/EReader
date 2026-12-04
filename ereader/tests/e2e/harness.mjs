@@ -188,14 +188,17 @@ export function stubScript({
             cb?.({ index: i, message: ev });
           };
           const words = String(args.text ?? "").split(/\\s+/).filter(Boolean).slice(0, 8);
-          const reply = "STUB ANSWER: " + words.join(" ");
+          // mimic the real backend: it streams raw tokens (leading/trailing
+          // whitespace included) and sends the trimmed text in done
+          const reply = "\\n\\n  STUB ANSWER: " + words.join(" ") + "\\n\\n";
           push({ type: "status", phase: "ready" });
-          let idx = 0;
           for (const part of reply.split(/(?<= )/)) {
+            // yield between tokens so the UI renders intermediate frames,
+            // like the real streaming loop does
+            await new Promise((r) => setTimeout(r, 12));
             push({ type: "token", text: part });
-            idx += 1;
           }
-          push({ type: "done", text: reply });
+          push({ type: "done", text: reply.trim() });
           return null;
         }
         return null;
