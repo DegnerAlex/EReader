@@ -118,6 +118,24 @@ no local installs required. Two services run the dev app:
 docker compose up        # starts the Tauri window + Vite
 ```
 
+Release bundles are built the same way, through the Makefile:
+
+```sh
+make linux-release       # AppImage + deb + rpm
+make appimage            # or a single bundle
+make deb
+make rpm
+```
+
+Releases are published with the GitHub CLI — the version comes from
+`ereader/src-tauri/tauri.conf.json`:
+
+```sh
+make release-create      # tag v<version> + create the GitHub release
+make release-upload      # upload the bundles to the release
+make release             # both
+```
+
 Notes:
 
 - The Tauri window is served from port **1420** (its own Vite, started by

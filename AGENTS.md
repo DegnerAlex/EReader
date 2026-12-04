@@ -111,6 +111,7 @@ owned by the host user.
 | Single test | `BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/<name>.mjs` |
 | Rust check | `docker compose run --rm --no-deps ereader cargo check` |
 | Android release | `make android-release` (models are not bundled; the picker downloads one on first start) |
+| Linux bundles | `make linux-release` (AppImage + deb + rpm), or `make appimage` / `make deb` / `make rpm` |
 
 Notes:
 
@@ -443,6 +444,34 @@ pnpm test:e2e
   (or per-ABI directories).
 - Back up `src-tauri/keystore.jks` and `src-tauri/keystore.properties`; both
   are gitignored and required for release updates.
+
+### Linux release bundles
+
+- `make linux-release` builds the AppImage, deb and rpm in one go;
+  `make appimage`, `make deb` and `make rpm` build a single bundle. All of
+  them run `cargo tauri build --bundles …` inside the `ereader` container.
+- Output lands in `ereader/src-tauri/target/release/bundle/`. The container
+  builds as root, so the Makefile chowns the bundles back to the host user
+  (`HOST_UID`/`HOST_GID`) — otherwise they cannot be deleted from the host.
+  `make clean-bundles` removes them through the container and works even
+  when they are still root-owned.
+- The container sets `APPIMAGE_EXTRACT_AND_RUN=1` (see
+  `docker-compose.yaml`): linuxdeploy is itself an AppImage and cannot mount
+  squashfs without FUSE.
+- The LLM models are not bundled into any of the desktop packages either.
+
+### GitHub releases
+
+- The version is read from `ereader/src-tauri/tauri.conf.json` (`"version"`).
+- `make release-create` tags the current commit as `v<version>`, pushes the
+  tag and creates the GitHub release with generated notes (idempotent: an
+  existing release is left alone).
+- `make release-upload` uploads the bundles (AppImage, deb, rpm) and the
+  Android APK if it was built, with `--clobber`.
+- `make release` does both. `make release-tag` only creates and pushes the
+  tag; `make version` prints the parsed version.
+- Requires the GitHub CLI (`gh`) with a logged-in account and push rights on
+  the `origin` remote.
 
 ---
 
