@@ -60,8 +60,10 @@ upstream Tauri template and is not maintained; prefer this file and
     │   └── components/
     │       ├── FileBrowser.tsx     library list, sorting, navigation
     │       ├── FileBrowser.scss / .mobile.scss
-    │       ├── ReaderControls.tsx  flow toggle, typography, background
+    │       ├── ReaderControls.tsx  flow toggle, typography, background, model
     │       ├── ReaderControls.scss
+    │       ├── ModelPicker.tsx     model choice + download progress dialog
+    │       ├── ModelPicker.scss / .mobile.scss
     │       ├── SelectionActions.tsx  AI selection menu + streaming panel
     │       ├── SelectionActions.scss / .mobile.scss
     │       ├── BookReader.tsx      reader shell: parse book, choose engine, chrome
@@ -78,8 +80,7 @@ upstream Tauri template and is not maintained; prefer this file and
     │   ├── src/lib.rs              plugins registration
     │   ├── src/llm.rs              on-device LLM (llama.cpp) engine + commands
     │   ├── capabilities/default.json
-    │   ├── tauri.conf.json         identifier me.ergofox.ereader; bundles the GGUF
-    │   ├── resources/models/      qwen3.5-0.8b-q4_0.gguf (gitignored, fetched by hand)
+    │   ├── tauri.conf.json         identifier me.ergofox.ereader
     │   ├── gen/android/            committed, hand-patched Android project
     │   ├── keystore.jks            gitignored — BACK THIS UP
     │   └── keystore.properties     gitignored — BACK THIS UP
@@ -108,7 +109,7 @@ owned by the host user.
 | Frontend tests | `pnpm build` then `pnpm test:e2e` (see §9) |
 | Single test | `BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/<name>.mjs` |
 | Rust check | `docker compose run --rm --no-deps ereader cargo check` |
-| Android release | `make android-release` (fetches the bundled model first, `make model`) |
+| Android release | `make android-release` (models are not bundled; the picker downloads one on first start) |
 
 Notes:
 
@@ -257,6 +258,8 @@ backed by `settings.json` in the app data dir.
 | `tocOpen` | TOC panel visibility |
 | `nameSort`, `dateSort` | `off` / `asc` / `desc` |
 | `deepScan` | recursive library scan |
+| `translateLang` | target language for selection translation |
+| `llmModel` | selected on-device model: `gemma3-1b` or `gemma2-2b` |
 | `reading:<key>` | per-book `{cfi?, fraction?}` |
 
 `flowMode` is session state only and is not persisted.
@@ -351,8 +354,8 @@ pnpm test:e2e
 ```
 
 - Tests: `nav-check`, `splash-check`, `mobile-toolbar`, `ai-selection`,
-  `scroll-check`, `deep-walk`, `position-persist`, `refactor-check`
-  (WebKit + Chromium).
+  `model-picker`, `scroll-check`, `deep-walk`, `scroll-stability`,
+  `position-persist`, `refactor-check` (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - Environment: `BASE_URL`, `BROWSER`, `BOOKS_DIR`, `DIST_DIR`, `PORT`,
@@ -381,14 +384,16 @@ pnpm test:e2e
 ## 10. Android
 
 - Identifier: `me.ergofox.ereader`; `minSdk 24`, `targetSdk 37`.
-- `make android-release` builds `--target aarch64 --target armv7` and fetches
-  the bundled LLM model first (`make model`).
-- **Bundled LLM model:** the 563 MB `qwen3.5-0.8b-q4_0.gguf` ships inside the
-  APK via `bundle.resources` in `tauri.conf.json`; the file itself is
-  gitignored (`src-tauri/resources/models/*.gguf`) and is fetched by
-  `make model` (HuggingFace URL in the Makefile). APK assets are not
-  filesystem paths, so `llm.rs` extracts the GGUF once into the app data dir
-  through the JNI AssetManager on first use.
+- `make android-release` builds `--target aarch64` only (llama.cpp's Vulkan
+  backend does not cross-compile for 32-bit ARM, and a device with 4 GB of
+  RAM is aarch64 anyway).
+- **LLM models are not bundled:** `gemma-3-1b-it-Q4_K_M.gguf` (806 MB) and
+  `gemma-2-2b-it-Q4_K_M.gguf` (1.7 GB) live in `<app data dir>/models/`.
+  The model picker downloads the selected one on demand (Rust `ureq`,
+  progress events on the `llm-event` channel and `llm_status` polling,
+  `*.part` temp file + rename on success). On first start the picker opens
+  automatically if the selected model is missing; the reader toolbar can
+  reopen it. Nothing ships inside the APK; the Makefile has no model step.
 - `src-tauri/gen/android/` is committed and **hand-patched**:
   - release signing in `app/build.gradle.kts` reads
     `src-tauri/keystore.properties`;
@@ -419,11 +424,18 @@ pnpm test:e2e
   the busy slot with a `compare_exchange` guarded by a Drop guard, so a panic
   can never leave `busy=true` and block all future requests. The prompt is
   decoded in 256-token chunks so cancel is noticed within one chunk.
-- **LLM thinking mode is disabled by prefill:** the prompt gets an
-  immediately-closed think block appended (`<think>\n\n</think>`) because
-  llama.cpp's template engine cannot pass the `enable_thinking` kwarg. The
-  `ThinkFilter` is only a safety net — and it must cut on char boundaries
-  (a raw byte cut panicked on every Cyrillic answer).
+- **LLM prompt uses the GGUF chat template:** Gemma 2/3 have no thinking
+  mode, so there is no think-block prefill. llama.cpp's legacy Gemma handler
+  merges the system message into the first user turn and does not emit BOS;
+  the tokenizer adds it (`tokenize(..., add_bos = true, ...)`).
+- **LLM model switching:** only one GGUF is loaded at a time. `ensure_loaded`
+  drops the previous weights before loading the new model, because two 2B
+  models plus compute buffers do not fit in phone RAM. The frontend passes
+  `llmModel` to both `llm_prepare` and `llm_generate`.
+- **LLM downloads:** `llm_prepare` starts a background download and
+  `llm_status` polls progress (`downloadModel`, `downloadProgress`, and the
+  per-model `downloaded` flag). Downloads are serialized; a second request
+  waits for the running one. Never delete `settings.json` to reset this.
 - **LLM channel ordering:** Tauri `Channel` queues any message whose index
   does not arrive in exact 0..n order; the test stub therefore keeps a
   per-channel sequence counter, not a global one.
@@ -438,7 +450,13 @@ pnpm test:e2e
   engines, unmount and mount; do not try to mutate the current engine's mode.
 - **Seamless flow:** never append above without compensation, never prepend
   below, never prune without subtracting the removed height. A single wrong
-  write causes a visible jump.
+  write causes a visible jump. Two subtleties that caused real bugs:
+  pruning must capture `scrollTop` **before** removing the section (the
+  browser clamps to the new maximum first, and subtracting afterwards
+  underflows to 0, dumping the reader to the start), and the prepend
+  compensation must compare the **pre-insertion** top of the next section
+  (the post-insertion top already includes the inserted height). Both are
+  covered by `scroll-stability`.
 - **Wheel:** the manual handler is a workaround, not redundant code. Removing
   it breaks touchpad scrolling on WebKitGTK.
 - **Mobile `read_file`:** the plugin returns `number[]`; convert to

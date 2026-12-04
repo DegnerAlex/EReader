@@ -28,5 +28,5 @@ playwright-report/
 *.sln
 *.sw?
 
-# Bundled LLM model (563 MB GGUF) — fetched by hand, never committed
-src-tauri/resources/models/*.gguf
+# generated Android assets (frontend bundle + tauri.conf.json)
+src-tauri/gen/android/app/src/main/assets/

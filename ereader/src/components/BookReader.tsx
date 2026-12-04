@@ -71,6 +71,8 @@ interface BookReaderProps {
     readingBackground: string;
     progress: number;
     translateLang: string;
+    llmModel: string;
+    onOpenModelPicker: () => void;
     onTranslateLang: (lang: string) => void;
     onToggleToc: () => void;
     onToggleControls: () => void;
@@ -200,8 +202,18 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                         } else {
                             this.setState({aiResult: {action, text: "", loading: false, error: event.message}});
                         }
+                    } else if (event.type === "status") {
+                        // first start: the model downloads right in the panel
+                        if (event.phase === "download") {
+                            const pct = event.progress != null
+                                ? ` ${Math.round(event.progress * 100)}%`
+                                : "";
+                            this.setState({aiResult: {action, text: `Downloading model…${pct}`, loading: true, error: null}});
+                        } else {
+                            this.setState({aiResult: {action, text: "", loading: true, error: null}});
+                        }
                     }
-                }, targetLang);
+                }, targetLang, this.props.llmModel);
             } catch (e) {
                 if (this._disposed || seq !== this.runSeq) return;
                 this.setState({
@@ -284,6 +296,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             onRelocate: this.handleRelocate,
             onContentClick: this.handleContentClick,
             onSelection: this.handleSelection,
+            selectionMenuOpen: !!this.state.selection,
+            overlayOpen: tocOpen || controlsOpen,
             onError: this.fail,
         };
         return (
@@ -336,6 +350,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                             textScale={textScale}
                             lineHeight={lineHeight}
                             readingBackground={readingBackground}
+                            llmModel={this.props.llmModel}
+                            onOpenModelPicker={this.props.onOpenModelPicker}
                             onTextScale={onTextScale}
                             onLineHeight={onLineHeight}
                             onReadingBackground={onReadingBackground}

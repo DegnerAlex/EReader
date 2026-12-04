@@ -1,0 +1,44 @@
+/*
+ * Copyright 2026 Alex Degner (alex@ergofox.me)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+// emitted last by the component stylesheet (mixin), so these rules
+// come after the base ones and win the cascade at equal specificity
+@mixin mobile-overrides {
+  // mobile phones, both orientations (portrait: width up to 500px,
+  // landscape: height up to 500px): the strip is wider than the phone, so
+  // groups wrap freely; the model/layout row can still exceed a narrow
+  // screen and must not be locked into one unbreakable line
+  @media (orientation: portrait) and (max-width: 500px),
+    (orientation: landscape) and (max-height: 500px) {
+    html .reader-controls {
+      width: 100%;
+      margin: 0;
+      justify-content: center;
+      gap: 0.35rem;
+    }
+
+    html .reader-controls .button {
+      // compact touch targets keep four groups + the model chip on a row
+      min-height: 2.5rem;
+      padding: 0.3rem 0.55rem;
+    }
+
+    html .model-flow-group {
+      flex-wrap: wrap;
+      justify-content: center;
+      row-gap: 0.35rem;
+    }
+  }
+}

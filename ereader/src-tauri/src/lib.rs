@@ -38,6 +38,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             llm::llm_status,
+            llm::llm_prepare,
             llm::llm_generate,
             llm::llm_cancel
         ])

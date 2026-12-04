@@ -59,12 +59,15 @@ interface SelectionActionsState {
     // translate panel: language chips expanded?
     langOpen: boolean;
     // result panel position while the user drags it by the header
-    // (null = default anchored bottom-right)
+    // (null = default anchored bottom-right). `y` is the distance from the
+    // bottom of the window, so the bottom edge stays put while the panel
+    // grows or shrinks with a new answer.
     pos: {x: number; y: number} | null;
     dragging: boolean;
 }
 
-// languages offered in the translate popup (0.8B model: keep the list short)
+// languages offered in the translate popup (keep the list short for the
+// 1-2B models)
 export const TRANSLATE_LANGUAGES = [
     "English",
     "Russian",
@@ -160,11 +163,14 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
                 Math.max(e.clientX - this.dragState.dx, 8),
                 window.innerWidth - this.panelSize.w - 8,
             );
-        const y = Math.min(
+        const top = Math.min(
             Math.max(e.clientY - this.dragState.dy, 8),
             window.innerHeight - this.panelSize.h - 8,
         );
-        this.setState({pos: {x, y}});
+        // store the bottom edge: a following (longer/shorter) answer must
+        // expand upward instead of pushing the panel off the screen
+        const bottom = window.innerHeight - top - this.panelSize.h;
+        this.setState({pos: {x, y: bottom}});
     };
 
     private onDragEnd = () => {
@@ -312,14 +318,16 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
         };
         if (this.state.pos) {
             if (this.isSheetBreakpoint()) {
-                style.top = `${this.state.pos.y}px`;
-                style.bottom = "auto";
+                style.bottom = `${this.state.pos.y}px`;
+                style.top = "auto";
             } else {
                 style.left = `${this.state.pos.x}px`;
-                style.top = `${this.state.pos.y}px`;
+                style.bottom = `${this.state.pos.y}px`;
                 style.right = "auto";
-                style.bottom = "auto";
+                style.top = "auto";
             }
+            // never let the top edge leave the window when the answer grows
+            style.maxHeight = `${Math.max(120, window.innerHeight - this.state.pos.y - 8)}px`;
         }
         return style as JSX.CSSProperties;
     }

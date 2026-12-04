@@ -44,19 +44,19 @@ tauri-plugin-store = "2.5.1"
 tauri-plugin-scoped-storage = "1.5.2"
 # selection popup: copy the selected text to the system clipboard
 tauri-plugin-clipboard-manager = "2"
+# blocking HTTP client for the first-start LLM model download (pure rustls,
+# no OpenSSL — works on desktop and Android alike)
+ureq = "2"
 
-# On-device LLM (Qwen3.5-0.8B via llama.cpp): Vulkan GPU offload on desktop,
-# CPU/OpenMP with a CPU fallback on Android; the Vulkan driver on some Android
-# devices is unusable, so the runtime retries without GPU offload.
+# On-device LLM (Gemma 3 1B IT via llama.cpp): Vulkan GPU offload on desktop
+# and Android with a CPU fallback (the Vulkan driver on some Android devices
+# is unusable, so the runtime retries without GPU offload). The model itself
+# is not bundled: it is downloaded on first app start into the app data dir.
 [target.'cfg(target_os = "linux")'.dependencies]
 llama-cpp-2 = { version = "0.1.161", features = ["vulkan"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 llama-cpp-2 = { version = "0.1.161", features = ["vulkan"] }
-# extract the bundled .gguf asset into the app data dir so llama.cpp can
-# fopen() it (APK assets are not filesystem paths)
-jni = "0.21"
-ndk-context = "0.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

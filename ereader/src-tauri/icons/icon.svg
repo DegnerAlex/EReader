@@ -22,7 +22,7 @@
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
      inkscape:zoom="1.7580811"
-     inkscape:cx="-16.779659"
+     inkscape:cx="178.88822"
      inkscape:cy="226.95199"
      inkscape:window-width="2520"
      inkscape:window-height="1633"
@@ -232,7 +232,7 @@
   </defs>
   <g
      id="g37"
-     transform="matrix(0.86201768,0,0,0.86201768,30.927409,67.226995)">
+     transform="matrix(0.58037989,0,0,0.58037989,86.166682,110.60649)">
     <g
        id="bottom-book">
       <path
@@ -381,4 +381,11 @@
          id="line32" />
     </g>
   </g>
+  <rect
+     style="opacity:0;fill:none;stroke:#152258;stroke-width:2.73867;stroke-miterlimit:4.1;stroke-dasharray:16.432;stroke-dashoffset:2.4648"
+     id="rect1"
+     width="399.29898"
+     height="395.8862"
+     x="1.1376039"
+     y="2.275208" />
 </svg>

@@ -18,12 +18,14 @@ import {Component} from "preact/compat";
 import {Button} from "react-bulma-components";
 import {
     FaFillDrip,
+    FaMicrochip,
     FaRotateLeft,
     FaTableColumns,
     FaTableList,
     FaTextHeight,
 } from "react-icons/fa6";
 import type {FlowMode} from "./BookReader";
+import {modelLabel} from "./BookReader/llm";
 import "./ReaderControls.scss";
 
 export interface ReaderControlsProps {
@@ -31,6 +33,8 @@ export interface ReaderControlsProps {
     textScale: number;
     lineHeight: number;
     readingBackground: string;
+    llmModel: string;
+    onOpenModelPicker: () => void;
     onTextScale: (scale: number) => void;
     onLineHeight: (value: number) => void;
     onReadingBackground: (value: string) => void;
@@ -55,6 +59,8 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             textScale,
             lineHeight,
             readingBackground,
+            llmModel,
+            onOpenModelPicker,
             onTextScale,
             onLineHeight,
             onReadingBackground,
@@ -107,35 +113,44 @@ export class ReaderControls extends Component<ReaderControlsProps> {
 
                 <div className="controls-spacer"/>
 
-                {/* line spacing group and the layout toggle move to a new
-                    line together, never separately */}
-                <div className="line-height-flow-group">
-                    <div className="line-height-group">
-                        <Button
-                            className="control-btn"
-                            title="Decrease line spacing"
-                            onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
-                        >
-                            <FaTextHeight/>
-                            &nbsp;-
-                        </Button>
-                        <Button
-                            className="control-btn"
-                            title="Reset line spacing"
-                            onClick={() => onLineHeight(1.6)}
-                        >
-                            <FaRotateLeft/>
-                        </Button>
-                        <Button
-                            className="control-btn"
-                            title="Increase line spacing"
-                            onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
-                        >
-                            <FaTextHeight/> &nbsp;+
-                        </Button>
-                    </div>
+                {/* line spacing group and the model/layout row are separate
+                    wrap units: each moves to a new line as a whole */}
+                <div className="line-height-group">
+                    <Button
+                        className="control-btn"
+                        title="Decrease line spacing"
+                        onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
+                    >
+                        <FaTextHeight/>
+                        &nbsp;-
+                    </Button>
+                    <Button
+                        className="control-btn"
+                        title="Reset line spacing"
+                        onClick={() => onLineHeight(1.6)}
+                    >
+                        <FaRotateLeft/>
+                    </Button>
+                    <Button
+                        className="control-btn"
+                        title="Increase line spacing"
+                        onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
+                    >
+                        <FaTextHeight/> &nbsp;+
+                    </Button>
+                </div>
 
-                    <div className="controls-spacer"/>
+                <div className="controls-spacer"/>
+
+                <div className="model-flow-group">
+                    <Button
+                        className="control-btn model-btn"
+                        title={`Local model: ${modelLabel(llmModel)}`}
+                        onClick={onOpenModelPicker}
+                    >
+                        <FaMicrochip/>
+                        <span className="model-btn-label">{modelLabel(llmModel)}</span>
+                    </Button>
 
                     <Button
                         className="control-btn flow-btn"
@@ -144,8 +159,6 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     >
                         {flowMode === "scrolled" ? <FaTableColumns/> : <FaTableList/>}
                     </Button>
-                    <div className="controls-spacer"/>
-
                 </div>
             </div>
         );

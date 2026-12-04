@@ -1,0 +1,211 @@
+/*
+ * Copyright 2026 Alex Degner (alex@ergofox.me)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@use "ModelPicker.mobile" as *;
+
+// ── on-device model picker (startup + reader toolbar) ──────────────────────
+
+.model-picker-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.model-picker {
+  display: flex;
+  flex-direction: column;
+  width: min(34rem, 100%);
+  max-height: 100%;
+  border-radius: 1.25rem;
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+
+.model-picker-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 1rem 1.25rem 0.75rem;
+
+  .model-picker-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+
+    svg {
+      color: var(--md-primary);
+    }
+  }
+}
+
+.model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0 1rem 1rem;
+  overflow-y: auto;
+}
+
+.model-placeholder {
+  padding: 1rem;
+  font-size: 0.9rem;
+  color: var(--md-on-surface-variant);
+}
+
+.model-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  width: 100%;
+  padding: 0.75rem;
+  border: none;
+  border-radius: 0.9rem;
+  background: var(--md-surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+
+  &:hover {
+    background: var(--md-surface-container);
+  }
+
+  &.active {
+    background: color-mix(in srgb, var(--md-primary) 8%, var(--md-surface));
+  }
+
+  .model-radio {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 1.3rem;
+    height: 1.3rem;
+    border: 1px solid var(--md-outline);
+    border-radius: 999px;
+    color: var(--md-primary);
+    font-size: 0.8rem;
+
+    .active & {
+      border-color: var(--md-primary);
+    }
+  }
+
+  .model-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .model-name-line {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .model-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-weight: 600;
+    font-size: 0.95rem;
+  }
+
+  .model-size {
+    flex: none;
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: var(--md-on-surface-variant);
+  }
+
+  .model-description {
+    font-size: 0.82rem;
+    line-height: 1.4;
+    color: var(--md-on-surface-variant);
+  }
+
+  .model-progress {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.35rem;
+
+    .progress {
+      flex: 1 1 auto;
+      height: 0.3rem;
+      margin: 0;
+      accent-color: var(--md-primary);
+
+      &::-webkit-progress-bar {
+        background: color-mix(
+                in srgb,
+                var(--md-on-surface) 14%,
+                var(--md-surface-container)
+        );
+      }
+
+      &::-webkit-progress-value {
+        background: var(--md-primary);
+      }
+
+      &::-moz-progress-bar {
+        background: var(--md-primary);
+      }
+    }
+
+    .model-progress-text {
+      flex: none;
+      font-size: 0.7rem;
+      color: var(--md-on-surface-variant);
+    }
+  }
+
+  .model-action {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    justify-content: flex-end;
+    align-self: center;
+    color: var(--md-primary);
+    font-size: 0.78rem;
+    font-weight: 600;
+  }
+}
+
+.model-picker-error {
+  margin: 0 1rem 1rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.6rem;
+  background: color-mix(in srgb, var(--bulma-danger) 12%, var(--md-surface));
+  color: var(--bulma-danger);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+// mobile overrides emit last: they win the cascade
+@include mobile-overrides;

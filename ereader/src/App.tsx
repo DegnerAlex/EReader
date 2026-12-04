@@ -28,6 +28,7 @@ import {
   getDateSort,
   getDeepScan,
   getTranslateLang,
+  getLlmModel,
   saveFolder,
   saveFolderHandle,
   saveLineHeight,
@@ -39,6 +40,7 @@ import {
   saveTextScale,
   saveTocOpen,
   saveTranslateLang,
+  saveLlmModel,
   type ReadingPosition,
 } from "./settings";
 import { isEbook, joinPath } from "./components/books";
@@ -56,6 +58,8 @@ import {
 } from "./storage";
 import { BookReader } from "./components/BookReader";
 import type { FlowMode, LocationDetail } from "./components/BookReader";
+import { ModelPicker } from "./components/ModelPicker";
+import { DEFAULT_LLM_MODEL, llmStatus } from "./components/BookReader/llm";
 import "./App.scss";
 
 // browser / device flavor is fixed for the whole session
@@ -84,6 +88,9 @@ interface AppState {
   dateSort: SortDir;
   deepScan: boolean;
   translateLang: string;
+  // on-device LLM selected in the model picker
+  llmModel: string;
+  modelPickerOpen: boolean;
 }
 
 class App extends Component<Record<string, never>, AppState> {
@@ -107,6 +114,8 @@ class App extends Component<Record<string, never>, AppState> {
     dateSort: "off",
     deepScan: false,
     translateLang: "English",
+    llmModel: DEFAULT_LLM_MODEL,
+    modelPickerOpen: false,
   };
 
   private position: ReadingPosition = {};
@@ -176,7 +185,41 @@ class App extends Component<Record<string, never>, AppState> {
         this.setState({translateLang: lang});
       }
     });
+    void this.initLlmModel();
   }
+
+  // restore the chosen model; if it is not on disk yet, open the picker so
+  // the first start asks which model to download and use
+  private initLlmModel = async () => {
+    let model = DEFAULT_LLM_MODEL;
+    try {
+      const saved = await getLlmModel();
+      if (saved) model = saved;
+    } catch {
+      // store unavailable: keep the default
+    }
+    this.setState({ llmModel: model });
+    try {
+      const status = await llmStatus();
+      // a stale/unknown id from an older build falls back to a real model
+      if (status.models.length && !status.models.some((item) => item.id === model)) {
+        model = status.models[0].id;
+        this.setState({ llmModel: model });
+        void saveLlmModel(model);
+      }
+      const selectedDownloaded = status.models.some(
+        (item) => item.id === model && item.downloaded,
+      );
+      if (!selectedDownloaded) this.setState({ modelPickerOpen: true });
+    } catch (e) {
+      console.error("llm_status failed", e);
+    }
+  };
+
+  private chooseLlmModel = (id: string) => {
+    this.setState({ llmModel: id });
+    void saveLlmModel(id);
+  };
 
   componentWillUnmount() {
     clearTimeout(this.positionSaveTimer);
@@ -480,6 +523,8 @@ class App extends Component<Record<string, never>, AppState> {
       session: null,
       toc: [],
       progress: 0,
+      // the model dialog belongs to the reader session
+      modelPickerOpen: false,
     });
   };
 
@@ -564,6 +609,8 @@ class App extends Component<Record<string, never>, AppState> {
       progress,
       savedPosition,
       translateLang,
+      llmModel,
+      modelPickerOpen,
     } = this.state;
     // top bar shows the picked root name + the relative dir on mobile
     const folderDisplay = mobile
@@ -591,6 +638,8 @@ class App extends Component<Record<string, never>, AppState> {
             readingBackground={readingBackground}
             progress={progress}
             translateLang={translateLang}
+            llmModel={llmModel}
+            onOpenModelPicker={() => this.setState({ modelPickerOpen: true })}
             onTranslateLang={(lang) => {
               this.setState({ translateLang: lang });
               void saveTranslateLang(lang);
@@ -644,6 +693,13 @@ class App extends Component<Record<string, never>, AppState> {
             onOpen={(name) => void this.openEntry(name)}
           />
         )}
+
+        <ModelPicker
+          open={modelPickerOpen}
+          selected={llmModel}
+          onSelect={this.chooseLlmModel}
+          onClose={() => this.setState({ modelPickerOpen: false })}
+        />
       </div>
     );
   }

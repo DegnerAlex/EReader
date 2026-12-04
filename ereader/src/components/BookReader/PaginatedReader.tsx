@@ -24,6 +24,8 @@ import type {
   ReaderEngineHandle,
 } from "../BookReader";
 import type { SelectionInfo } from "./llm";
+import type { SentenceRange } from "./sentence";
+import { attachLongPress, caretAtPoint, sentenceAt } from "./sentence";
 import { resolveBackground } from "./background";
 // registers the <foliate-view> custom element
 import "foliate-js/view.js";
@@ -41,6 +43,10 @@ export interface PaginatedReaderProps {
   onContentClick: () => void;
   // finished text selection inside this engine's flow (or null)
   onSelection?: (info: SelectionInfo | null) => void;
+  // the AI menu is open: a plain content click only dismisses it
+  selectionMenuOpen?: boolean;
+  // toc/controls overlay was open at click time: just close it, no selection
+  overlayOpen?: boolean;
   onError: (message: string) => void;
 }
 
@@ -158,26 +164,66 @@ export class PaginatedReader
       });
     };
     const onIframeContextMenu = (e: Event) => e.preventDefault();
+    // per-iframe disposers (long-press handlers), cleared on every doc swap
+    const disposersFrame: Array<() => void> = [];
+
+    // click / long-press on a word → the sentence that contains it
+    const selectIframeSentence = (e: MouseEvent) => {
+      if (this.props.selectionMenuOpen || this.props.overlayOpen) return;
+      const doc = docWindow?.document;
+      if (!doc) return;
+      const sel = doc.getSelection();
+      if (!sel || !sel.isCollapsed) return;
+      const link = (e.target as Element).closest?.("a");
+      if (link) return;
+      const caret = caretAtPoint(doc, e.clientX, e.clientY);
+      if (!caret) return;
+      const sentence: SentenceRange | null = sentenceAt(doc, caret.node, caret.offset);
+      if (!sentence) return;
+      sel.removeAllRanges();
+      sel.addRange(sentence.range);
+      reportIframeSelection();
+    };
+
     const attachDocListeners = (win: Window | null) => {
       win?.addEventListener("pointerup", reportIframeSelection);
       win?.addEventListener("keyup", reportIframeSelection);
       win?.addEventListener("contextmenu", onIframeContextMenu);
+      win?.addEventListener("click", onIframeClick);
+      if (win) {
+        disposersFrame.push(
+          attachLongPress(win, () => docWindow?.document ?? null, (sentence) => {
+            if (this.props.selectionMenuOpen) return;
+            const doc = docWindow?.document;
+            const sel = doc?.getSelection();
+            if (!doc || !sel) return;
+            sel.removeAllRanges();
+            sel.addRange(sentence.range);
+            reportIframeSelection();
+          }),
+        );
+      }
     };
     const detachDocListeners = (win: Window | null) => {
       win?.removeEventListener("pointerup", reportIframeSelection);
       win?.removeEventListener("keyup", reportIframeSelection);
       win?.removeEventListener("contextmenu", onIframeContextMenu);
+      win?.removeEventListener("click", onIframeClick);
+      for (const dispose of disposersFrame.splice(0)) dispose();
+    };
+
+    const onIframeClick = (e: MouseEvent) => {
+      this.handleContentClick();
+      selectIframeSentence(e);
     };
 
     const onRendererLoad = (e: Event) => {
       const win =
         (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
       docWindow?.removeEventListener("wheel", onWheel);
-      docWindow?.removeEventListener("click", this.handleContentClick);
       detachDocListeners(docWindow);
       docWindow = win;
       win?.addEventListener("wheel", onWheel, { passive: false });
-      win?.addEventListener("click", this.handleContentClick);
       attachDocListeners(win);
     };    // the view re-dispatches the renderer's `load` with {doc, index} and is
     // available before `open()` finishes (the renderer itself is not)
@@ -224,7 +270,6 @@ export class PaginatedReader
     this.cleanup = () => {
       clearTimeout(wheelResetTimer);
       docWindow?.removeEventListener("wheel", onWheel);
-      docWindow?.removeEventListener("click", this.handleContentClick);
       detachDocListeners(docWindow);
       view.removeEventListener("load", onRendererLoad);
       view.removeEventListener("relocate", onRelocateListener);

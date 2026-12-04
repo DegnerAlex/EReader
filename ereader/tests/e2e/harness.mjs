@@ -45,8 +45,9 @@ export function stubScript({
   dirs = null,
   saved = {},
   track = false,
+  llmDownloaded = true,
 } = {}) {
-  const config = JSON.stringify({ folder, entries, dirs, saved, track });
+  const config = JSON.stringify({ folder, entries, dirs, saved, track, llmDownloaded });
   return `(() => {
     const cfg = ${config};
     const initial = new Map([
@@ -63,7 +64,26 @@ export function stubScript({
     window.__readDirs = [];
     window.__storeSets = [];
     window.__llmRequests = [];
+    window.__llmPrepared = [];
     window.__llmCancel = 0;
+    // on-device models: both are "installed" unless a test asks otherwise
+    const llmDownloadedSet = new Set(cfg.llmDownloaded ? ["gemma3-1b", "gemma2-2b"] : []);
+    let llmDownloading = null;
+    let llmProgress = 0;
+    const llmModels = [
+      {
+        id: "gemma3-1b",
+        name: "Gemma 3 1B IT",
+        description: "Fast and light (0.8 GB). Best for phones and quick help; simpler answers on difficult text.",
+        sizeBytes: 806058240,
+      },
+      {
+        id: "gemma2-2b",
+        name: "Gemma 2 2B IT",
+        description: "Better explanations and translations (1.7 GB), but uses more RAM and is slower on phones.",
+        sizeBytes: 1708582752,
+      },
+    ];
     window.__clipboardWrites = [];
     window.__openedUrls = [];
     window.__TAURI_INTERNALS__ = {
@@ -116,14 +136,46 @@ export function stubScript({
         }
         if (cmd.includes("watch") || cmd.includes("unwatch")) return 1;
         if (cmd === "llm_status") {
-          return { ready: true, loading: false, busy: false, gpu: false, error: null };
+          return {
+            ready: llmDownloadedSet.has("gemma3-1b"),
+            readyModel: llmDownloadedSet.has("gemma3-1b") ? "gemma3-1b" : null,
+            loading: false,
+            busy: false,
+            downloading: llmDownloading != null,
+            downloadModel: llmDownloading,
+            downloadProgress: llmDownloading != null ? llmProgress : null,
+            gpu: false,
+            error: null,
+            models: llmModels.map((m) => ({ ...m, downloaded: llmDownloadedSet.has(m.id) })),
+          };
+        }
+        if (cmd === "llm_prepare") {
+          window.__llmPrepared.push(args.model);
+          if (!llmDownloadedSet.has(args.model)) {
+            llmDownloading = args.model;
+            llmProgress = 0;
+            const timer = setInterval(() => {
+              llmProgress = Math.min(1, llmProgress + 0.34);
+              if (llmProgress >= 1) {
+                clearInterval(timer);
+                llmDownloadedSet.add(llmDownloading);
+                llmDownloading = null;
+              }
+            }, 300);
+          }
+          return null;
         }
         if (cmd === "llm_cancel") {
           window.__llmCancel += 1;
           return null;
         }
         if (cmd === "llm_generate") {
-          window.__llmRequests.push({ action: args.action, text: args.text, targetLang: args.targetLang ?? null });
+          window.__llmRequests.push({
+            action: args.action,
+            text: args.text,
+            targetLang: args.targetLang ?? null,
+            model: args.model ?? null,
+          });
           // per-channel message index: the Channel class queues anything
           // that does not arrive in exact 0..n order
           const seqs = new Map();

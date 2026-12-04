@@ -29,6 +29,8 @@ import type {
 } from "../BookReader";
 import type { BookSection } from "./section-dom";
 import type { SelectionInfo } from "./llm";
+import type { SentenceRange } from "./sentence";
+import { attachLongPress, caretAtPoint, sentenceAt } from "./sentence";
 import { resolveBackground } from "./background";
 import { buildSectionEl } from "./section-dom";
 import { createFlowMetrics, sectionAt } from "./flow-metrics";
@@ -45,6 +47,10 @@ export interface SeamlessReaderProps {
   onContentClick: () => void;
   // finished text selection inside this engine's flow (or null)
   onSelection?: (info: SelectionInfo | null) => void;
+  // the AI menu is open: a plain content click only dismisses it
+  selectionMenuOpen?: boolean;
+  // toc/controls overlay was open at click time: just close it, no selection
+  overlayOpen?: boolean;
   onError: (message: string) => void;
 }
 
@@ -191,6 +197,12 @@ export class SeamlessReader
               next = [j, other];
             }
           }
+          // content inserted above the viewport top edge shifts everything
+          // visible down: compensate by the exact inserted height. Compare
+          // the *pre-insertion* top of the next section: after insertion it
+          // already includes the new height, which hides the shift whenever
+          // the viewport sits less than one section-height into `next`.
+          const nextTop = next ? contentTop(next[1]) : null;
           if (next) flow.insertBefore(el, next[1]);
           else flow.append(el);
           rendered.set(index, el);
@@ -200,9 +212,7 @@ export class SeamlessReader
             this.range.first = index;
           }
           if (index > this.range.last) this.range.last = index;
-          // content inserted above the viewport top edge shifts everything
-          // visible down: compensate by the exact inserted height
-          if (next && contentTop(next[1]) <= container.scrollTop) {
+          if (nextTop != null && nextTop <= container.scrollTop) {
             container.scrollTop += el.offsetHeight;
             noteSelfWrite();
           }
@@ -257,10 +267,15 @@ export class SeamlessReader
           break;
         }
         const h = el.offsetHeight;
+        // capture before removing: the browser clamps scrollTop to the new
+        // maximum as soon as a large section above disappears, and
+        // subtracting from the clamped value underflows to 0 — which dumped
+        // the reader back to the start of the book
+        const st = container.scrollTop;
         el.remove();
         rendered.delete(this.range.first);
         this.range.first += 1;
-        container.scrollTop -= h;
+        container.scrollTop = Math.max(0, st - h);
         noteSelfWrite();
       }
     };
@@ -353,10 +368,29 @@ export class SeamlessReader
       container.removeEventListener("wheel", onWheelManual),
     );
 
+    // click on a word (collapsed selection, no link) selects the sentence
+    // that contains it and pops the AI menu; with the menu already open a
+    // plain click only dismisses it
+    const selectSentenceFromClick = (e: MouseEvent) => {
+      if (this.props.selectionMenuOpen || this.props.overlayOpen) return;
+      const sel = document.getSelection();
+      if (!sel || !sel.isCollapsed) return;
+      const caret = caretAtPoint(document, e.clientX, e.clientY);
+      if (!caret) return;
+      const sentence: SentenceRange | null = sentenceAt(document, caret.node, caret.offset);
+      if (!sentence) return;
+      sel.removeAllRanges();
+      sel.addRange(sentence.range);
+      reportSelection();
+    };
+
     const onClick = (e: MouseEvent) => {
       this.props.onContentClick();
       const link = (e.target as Element).closest("a");
-      if (!link) return;
+      if (!link) {
+        selectSentenceFromClick(e);
+        return;
+      }
       e.preventDefault();
       const href = link.getAttribute("href") ?? "";
       if (/^https?:/i.test(href)) {
@@ -410,6 +444,18 @@ export class SeamlessReader
         height: rect.height,
       });
     };
+    // long-press on a word → sentence under the press point
+    disposers.push(
+      attachLongPress(container, () => document, (sentence) => {
+        if (this.props.selectionMenuOpen) return;
+        const sel = document.getSelection();
+        if (!sel) return;
+        sel.removeAllRanges();
+        sel.addRange(sentence.range);
+        reportSelection();
+      }),
+    );
+
     // the embedded WebKitGTK pops its native context menu on right-click;
     // the AI menu replaces it inside the reading area
     const onContextMenu = (e: Event) => e.preventDefault();

@@ -133,4 +133,13 @@ export async function saveTranslateLang(value: string): Promise<void> {
   await store.set("translateLang", value);
 }
 
+// on-device LLM selected in the model picker ("gemma3-1b" | "gemma2-2b")
+export async function getLlmModel(): Promise<string | null> {
+  return (await store.get<string>("llmModel")) ?? null;
+}
+
+export async function saveLlmModel(value: string): Promise<void> {
+  await store.set("llmModel", value);
+}
+
 

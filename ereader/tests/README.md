@@ -40,8 +40,10 @@ is needed for the full suite.
 | `splash-check.mjs` | Chromium | static splash renders before JS and is dismissed after mount |
 | `mobile-toolbar.mjs` | WebKit | gear keeps the back button's inset on the right in both mobile orientations |
 | `ai-selection.mjs` | WebKit | selection pops the AI menu (in-window placement, streaming panel, translate language chips) |
+| `model-picker.mjs` | WebKit | first-start model prompt, descriptions, download progress, persisted choice, toolbar switcher |
 | `scroll-check.mjs` | WebKit | wheel input scrolls the seamless engine, progress moves forward |
 | `deep-walk.mjs` | WebKit | scrolling deep into chapters and back, monotonic progress, no stalls |
+| `scroll-stability.mjs` | WebKit | long fast scroll from the middle of the book: windowing never resets the position to 0 |
 | `position-persist.mjs` | WebKit | per-book position survives close/reopen |
 | `refactor-check.mjs` | WebKit + Chromium | engine switch, position carry-over, arrow-key paging, TOC jump |
 

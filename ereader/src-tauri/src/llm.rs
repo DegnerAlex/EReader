@@ -14,14 +14,12 @@
  * limitations under the License.
  */
 
-//! On-device LLM support (Qwen3.5-0.8B GGUF via llama.cpp).
+//! On-device LLM support (Gemma 3 1B / Gemma 2 2B GGUF via llama.cpp).
 //!
-//! The model powers the selection actions in the reader (explain, translate,
-//! summarize). One bundled GGUF is resolved per platform:
-//! - desktop: `$RESOURCE/resources/models/qwen3.5-0.8b-q4_0.gguf` with a
-//!   `CARGO_MANIFEST_DIR` fallback for `cargo tauri dev`;
-//! - Android: APK assets are not filesystem paths, so the GGUF is extracted
-//!   once from the asset into the app data dir through the JNI AssetManager.
+//! The selected model powers the selection actions in the reader (explain,
+//! translate, summarize). Models are not bundled: the picker downloads the
+//! chosen GGUF on demand into `<app data dir>/models/` on every platform
+//! (desktop and Android), and only one model is kept loaded at a time.
 //!
 //! Generation streams tokens to the frontend through a Tauri `Channel` and
 //! can be cancelled at any token boundary. If loading the model with GPU
@@ -32,7 +30,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{ipc::Channel, AppHandle, Manager, State};
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
 
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
@@ -42,16 +40,87 @@ use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
-const MODEL_ASSET_PATH: &str = "resources/models/qwen3.5-0.8b-q4_0.gguf";
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-const MODEL_FILE_NAME: &str = "qwen3.5-0.8b-q4_0.gguf";
 const N_CTX: u32 = 4096;
 const MAX_PROMPT_TOKENS: usize = 3072;
 const MAX_NEW_TOKENS: i32 = 512;
 const SEED: u32 = 1234;
-// Qwen3.5 think-block tags (split so they are never written as one literal)
-const THINK_OPEN: &str = concat!("<", "think", ">");
-const THINK_CLOSE: &str = concat!("<", "/think", ">");
+
+/// On-device models offered in the reader settings. Only one GGUF is loaded
+/// at a time: a 2B model plus its compute buffers is too much to keep two of
+/// them in RAM, so switching unloads the previous model first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelKind {
+    Gemma3_1B,
+    Gemma2_2B,
+}
+
+impl ModelKind {
+    const ALL: [Self; 2] = [Self::Gemma3_1B, Self::Gemma2_2B];
+    const DEFAULT: Self = Self::Gemma3_1B;
+
+    /// Stable id persisted by the frontend (`llmModel` setting).
+    fn parse(id: &str) -> Option<Self> {
+        match id {
+            "gemma3-1b" => Some(Self::Gemma3_1B),
+            "gemma2-2b" => Some(Self::Gemma2_2B),
+            _ => None,
+        }
+    }
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::Gemma3_1B => "gemma3-1b",
+            Self::Gemma2_2B => "gemma2-2b",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Gemma3_1B => "Gemma 3 1B IT",
+            Self::Gemma2_2B => "Gemma 2 2B IT",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Gemma3_1B => {
+                "Fast and light (0.8 GB). Best for phones and quick help; \
+                 simpler answers on difficult text."
+            }
+            Self::Gemma2_2B => {
+                "Better explanations and translations (1.7 GB), but uses \
+                 more RAM and is slower on phones."
+            }
+        }
+    }
+
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::Gemma3_1B => "gemma-3-1b-it-Q4_K_M.gguf",
+            Self::Gemma2_2B => "gemma-2-2b-it-Q4_K_M.gguf",
+        }
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            Self::Gemma3_1B => {
+                "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/\
+                 gemma-3-1b-it-Q4_K_M.gguf"
+            }
+            Self::Gemma2_2B => {
+                "https://huggingface.co/bartowski/gemma-2-2b-it-GGUF/resolve/main/\
+                 gemma-2-2b-it-Q4_K_M.gguf"
+            }
+        }
+    }
+
+    fn size_bytes(self) -> u64 {
+        match self {
+            Self::Gemma3_1B => 806_058_240,
+            Self::Gemma2_2B => 1_708_582_752,
+        }
+    }
+}
 
 /// Releases the generation slot even when a task panics mid-generation
 /// (llama.cpp bindings can panic): without it a single panic would block
@@ -61,81 +130,6 @@ struct BusyGuard<'a>(&'a AtomicBool);
 impl Drop for BusyGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
-    }
-}
-
-/// Qwen3.5 is a thinking model: it emits `<think>…</think>` before the real
-/// answer. Streaming-aware filter that suppresses the block, tolerating tags
-/// split across token boundaries.
-struct ThinkFilter {
-    in_think: bool,
-    buf: String,
-}
-
-impl ThinkFilter {
-    fn new() -> Self {
-        Self { in_think: false, buf: String::new() }
-    }
-
-    /// Largest byte index <= `at` that lies on a UTF-8 char boundary.
-    fn char_cut(&self, at: usize) -> usize {
-        let mut cut = at.min(self.buf.len());
-        while cut > 0 && !self.buf.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        cut
-    }
-
-    /// Feed one flushed text piece, return the visible part.
-    fn feed(&mut self, piece: &str) -> String {
-        self.buf.push_str(piece);
-        let mut visible = String::new();
-        loop {
-            if self.in_think {
-                if let Some(end) = self.buf.find(THINK_CLOSE) {
-                    self.buf.drain(..end + THINK_CLOSE.len());
-                    self.in_think = false;
-                } else {
-                    // inside think: discard the reasoning, keep only a
-                    // possible partial closing tag at the tail
-                    let len = self.buf.len();
-                    let mut from = len.saturating_sub(THINK_CLOSE.len() - 1);
-                    while from < len && !self.buf.is_char_boundary(from) {
-                        from += 1;
-                    }
-                    self.buf.drain(..from);
-                    break;
-                }
-            } else if let Some(start) = self.buf.find(THINK_OPEN) {
-                visible.push_str(&self.buf[..start]);
-                self.buf.drain(..start + THINK_OPEN.len());
-                self.in_think = true;
-            } else if let Some(end) = self.buf.find(THINK_CLOSE) {
-                // thinking is disabled via prefill, yet the model sometimes
-                // still emits a stray closing tag mid-answer — drop just the
-                // tag and keep the surrounding answer text
-                visible.push_str(&self.buf[..end]);
-                self.buf.drain(..end + THINK_CLOSE.len());
-            } else {
-                // hold back a possible partial opening OR closing tag (the
-                // closing tag is the longer one)
-                let cut = self.char_cut(self.buf.len().saturating_sub(THINK_CLOSE.len() - 1));
-                visible.push_str(&self.buf[..cut]);
-                self.buf.drain(..cut);
-                break;
-            }
-        }
-        visible
-    }
-
-    /// Flush whatever remains after generation ended.
-    fn finish(&mut self) -> String {
-        let rest = std::mem::take(&mut self.buf);
-        if self.in_think {
-            String::new()
-        } else {
-            rest
-        }
     }
 }
 
@@ -164,8 +158,10 @@ impl LlmAction {
                  Write the explanation in {lang}. Keep it to 2-4 sentences."
             ),
             Self::Translate => format!(
-                "Translate the following passage into {lang}. Output only \
-                 the translation, no notes."
+                "Translate the input text into {lang}. \
+                Return only the translated text. \
+                Do not add explanations, notes, alternatives, or quotation marks. \
+                Preserve original formatting and line breaks."
             ),
             Self::Summarize => format!(
                 "Summarize the following passage from a book. Write the \
@@ -191,15 +187,32 @@ pub enum LlmEvent {
     Error { message: String },
 }
 
-/// Snapshot for `llm_status`.
+/// One model offered in the settings panel.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LlmModelInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub size_bytes: u64,
+    pub downloaded: bool,
+}
+
+/// Snapshot for `llm_status` (polled by the model picker while a download
+/// runs, so it never touches the engine mutex held by a generation).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LlmStatus {
     pub ready: bool,
+    pub ready_model: Option<String>,
     pub loading: bool,
     pub busy: bool,
+    pub downloading: bool,
+    pub download_model: Option<String>,
+    pub download_progress: Option<f32>,
     pub gpu: bool,
     pub error: Option<String>,
+    pub models: Vec<LlmModelInfo>,
 }
 
 /// llama.cpp is a process-global C library: keep one backend + model in a
@@ -208,26 +221,57 @@ pub struct LlmStatus {
 struct EngineSlot {
     backend: Option<LlamaBackend>,
     model: Option<LlamaModel>,
+    kind: Option<ModelKind>,
     gpu: bool,
-    loading: bool,
-    error: Option<String>,
 }
 
 impl Default for EngineSlot {
     fn default() -> Self {
-        Self { backend: None, model: None, gpu: false, loading: false, error: None }
+        Self { backend: None, model: None, kind: None, gpu: false }
+    }
+}
+
+/// Engine facts that the UI may read while a generation holds the slot.
+#[derive(Default)]
+struct EngineInfo {
+    ready_model: Option<ModelKind>,
+    gpu: bool,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct DownloadState {
+    model: ModelKind,
+    progress: Option<f32>,
+}
+
+/// Clears the download marker even if the download thread panics.
+struct DownloadGuard<'a>(&'a Mutex<Option<DownloadState>>);
+
+impl Drop for DownloadGuard<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
 pub struct LlmState {
     slot: Mutex<EngineSlot>,
+    info: Mutex<EngineInfo>,
     busy: AtomicBool,
     cancel: AtomicBool,
+    // at most one model download at a time; the second request waits
+    download: Mutex<Option<DownloadState>>,
 }
 
 impl Default for LlmState {
     fn default() -> Self {
-        Self { slot: Mutex::new(EngineSlot::default()), busy: AtomicBool::new(false), cancel: AtomicBool::new(false) }
+        Self {
+            slot: Mutex::new(EngineSlot::default()),
+            info: Mutex::new(EngineInfo::default()),
+            busy: AtomicBool::new(false),
+            cancel: AtomicBool::new(false),
+            download: Mutex::new(None),
+        }
     }
 }
 
@@ -235,154 +279,177 @@ fn state(app: &AppHandle) -> State<'_, LlmState> {
     app.state::<LlmState>()
 }
 
-fn set_error(slot: &mut EngineSlot, message: String) {
-    slot.error = Some(message.clone());
+fn set_error(st: &LlmState, message: String) {
+    st.info.lock().unwrap_or_else(|e| e.into_inner()).error = Some(message);
 }
 
-/// Resolve where the GGUF lives (or should live) on this platform.
-fn model_location(app: &AppHandle) -> Result<PathBuf, String> {
-    #[cfg(target_os = "android")]
-    {
-        let dir = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| format!("no app data dir: {e}"))?;
-        return Ok(dir.join("models").join(MODEL_FILE_NAME));
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let resolved = app
-            .path()
-            .resolve(MODEL_ASSET_PATH, tauri::path::BaseDirectory::Resource)
-            .ok();
-        if let Some(path) = resolved {
-            if path.is_file() {
-                return Ok(path);
-            }
-        }
-        // `cargo tauri dev` does not copy bundle resources next to the binary.
-        Ok(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(MODEL_ASSET_PATH))
-    }
+/// The GGUFs always live in the app data dir on every platform; they are not
+/// bundled and are downloaded on demand.
+fn model_location(app: &AppHandle, kind: ModelKind) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("no app data dir: {e}"))?;
+    Ok(dir.join("models").join(kind.file_name()))
 }
 
-/// Copy the bundled GGUF out of the APK into a real file so llama.cpp can
-/// open it. `asset://localhost/` is the only access path Tauri gives us on
-/// Android, and C stdio cannot read it.
-#[cfg(target_os = "android")]
-fn extract_model_from_asset(
-    asset_path: &str,
-    out_path: &PathBuf,
+/// Download one GGUF (0.8 or 1.7 GB) with progress events. Writes to
+/// `<name>.part` and renames on success, so an interrupted download never
+/// leaves a broken model file behind.
+fn download_model(
+    path: &PathBuf,
+    kind: ModelKind,
     emit: &dyn Fn(LlmEvent),
 ) -> Result<(), String> {
-    use std::fs;
-    use std::io::Write;
-    use jni::objects::{JObject, JValue};
-    use jni::JavaVM;
+    use std::io::{Read, Write};
 
-    if out_path.exists() {
-        return Ok(());
+    emit(LlmEvent::Status { phase: "download".into(), progress: Some(0.0) });
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("cannot create dir: {e}"))?;
     }
+    let part = path.with_extension("gguf.part");
 
-    let actx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(actx.vm().cast()) }
-        .map_err(|e| format!("no JavaVM: {e}"))?;
-    let mut env = vm
-        .attach_current_thread()
-        .map_err(|e| format!("cannot attach JNI thread: {e}"))?;
-    let context = unsafe { JObject::from_raw(actx.context().cast()) };
-
-    let manager = env
-        .call_method(&context, "getAssets", "()Landroid/content/res/AssetManager;", &[])
-        .and_then(|v| v.l())
-        .map_err(|e| format!("getAssets failed: {e}"))?;
-    let name = env
-        .new_string(asset_path)
-        .map_err(|e| format!("bad asset name: {e}"))?;
-    let stream = env
-        .call_method(&manager, "open", "(Ljava/lang/String;)Ljava/io/InputStream;", &[(&name).into()])
-        .and_then(|v| v.l())
-        .map_err(|e| format!("AssetManager.open failed: {e}"))?;
-
-    let total = env
-        .call_method(&stream, "available", "()I", &[])
-        .and_then(|v| v.i())
+    let response = ureq::get(kind.url())
+        .call()
+        .map_err(|e| format!("model download failed: {e}"))?;
+    let total = response
+        .header("content-length")
+        .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    let buf_len: usize = 256 * 1024;
-    let jbuf = env
-        .new_byte_array(i32::try_from(buf_len).map_err(|e| format!("buffer too big: {e}"))?)
-        .map_err(|e| format!("no byte array: {e}"))?;
+    let mut reader = response.into_reader();
 
-    if let Some(parent) = out_path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("cannot create dir: {e}"))?;
-    }
-    let mut file = fs::File::create(out_path).map_err(|e| format!("cannot create file: {e}"))?;
-
-    let mut written: i64 = 0;
-    // JNI byte arrays are jbyte (i8); convert into a u8 scratch for std::fs
-    let mut jscratch = vec![0i8; buf_len];
-    let mut scratch = vec![0u8; buf_len];
+    let mut file = std::fs::File::create(&part).map_err(|e| format!("cannot create file: {e}"))?;
+    let mut chunk = vec![0u8; 256 * 1024];
+    let mut written: u64 = 0;
+    let mut last_report: u64 = 0;
     loop {
-        let n = env
-            .call_method(&stream, "read", "([B)I", &[JValue::Object(&jbuf)])
-            .and_then(|v| v.i())
-            .map_err(|e| format!("read failed: {e}"))?;
-        if n <= 0 {
+        let n = reader
+            .read(&mut chunk)
+            .map_err(|e| format!("download interrupted: {e}"))?;
+        if n == 0 {
             break;
         }
-        let n = usize::try_from(n).unwrap_or(0);
-        env.get_byte_array_region(&jbuf, 0, &mut jscratch[..n])
-            .map_err(|e| format!("array copy failed: {e}"))?;
-        for (dst, src) in scratch[..n].iter_mut().zip(jscratch[..n].iter()) {
-            *dst = *src as u8;
-        }
-        file.write_all(&scratch[..n]).map_err(|e| format!("write failed: {e}"))?;
-        written += i64::try_from(n).unwrap_or(0);
-        if total > 0 && written % (8 * buf_len as i64) < buf_len as i64 {
-            emit(LlmEvent::Status {
-                phase: "extract".into(),
-                progress: Some(written as f32 / total as f32),
-            });
+        file.write_all(&chunk[..n]).map_err(|e| format!("write failed: {e}"))?;
+        written += u64::try_from(n).unwrap_or(0);
+        // report roughly every 2% (or 8 MB) instead of every chunk
+        let step = if total > 0 { (total / 50).max(1) } else { 8 * 1024 * 1024 };
+        if written - last_report >= step {
+            last_report = written;
+            let progress = if total > 0 { written as f32 / total as f32 } else { 0.0 };
+            emit(LlmEvent::Status { phase: "download".into(), progress: Some(progress) });
         }
     }
-    file.flush().ok();    env.call_method(&stream, "close", "()V", &[]).ok();
-
-    if written == 0 {
-        return Err("asset was empty".into());
+    file.flush().ok();
+    if total > 0 && written != total {
+        return Err(format!("incomplete download ({written} of {total} bytes)"));
     }
+    std::fs::rename(&part, path).map_err(|e| format!("cannot finalize model: {e}"))?;
+    emit(LlmEvent::Status { phase: "downloaded".into(), progress: Some(1.0) });
     Ok(())
 }
 
-/// Load the backend and the model once; called under the slot mutex from the
-/// generate task.
+/// Make sure the selected model file exists, downloading it if needed.
+/// Downloads are serialized: a second request for a different model waits
+/// for the running one, mirroring its progress into its own event stream.
+fn ensure_model_available(
+    app: &AppHandle,
+    kind: ModelKind,
+    emit: &dyn Fn(LlmEvent),
+) -> Result<(), String> {
+    let path = model_location(app, kind)?;
+    if path.is_file() {
+        return Ok(());
+    }
+    let st = state(app);
+    // 1.7 GB on a slow connection can take a while, so wait generously
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30 * 60);
+    loop {
+        if path.is_file() {
+            return Ok(());
+        }
+        let claimed = {
+            let mut download = st.download.lock().unwrap_or_else(|e| e.into_inner());
+            if download.is_none() {
+                *download = Some(DownloadState { model: kind, progress: Some(0.0) });
+                true
+            } else {
+                false
+            }
+        };
+        if claimed {
+            emit(LlmEvent::Status { phase: "download".into(), progress: Some(0.0) });
+            let _guard = DownloadGuard(&st.download);
+            // keep the polling snapshot in sync with the streamed events
+            let result = download_model(&path, kind, &|ev: LlmEvent| {
+                if let LlmEvent::Status { phase, progress } = &ev {
+                    if phase == "download" {
+                        if let Some(state) =
+                            st.download.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+                        {
+                            state.progress = *progress;
+                        }
+                    }
+                }
+                emit(ev);
+            });
+            if let Err(message) = &result {
+                set_error(&st, message.clone());
+            }
+            return result;
+        }
+        // another model is downloading: surface its progress and wait
+        if let Some(download) = *st.download.lock().unwrap_or_else(|e| e.into_inner()) {
+            emit(LlmEvent::Status { phase: "download".into(), progress: download.progress });
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("model is still downloading; try again later".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// Load the backend and the selected model; called under the slot mutex from
+/// the generate task. Switching models drops the previous weights first.
 fn ensure_loaded(
     slot: &mut EngineSlot,
+    kind: ModelKind,
     path: PathBuf,
     emit: &mut dyn FnMut(LlmEvent),
 ) -> Result<(), String> {
-    if slot.backend.is_some() && slot.model.is_some() {
+    if slot.model.is_some() && slot.kind == Some(kind) {
         return Ok(());
+    }
+    if slot.model.is_some() {
+        // one model at a time: free the old weights before allocating new
+        slot.model = None;
+        slot.kind = None;
+        slot.gpu = false;
     }
     emit(LlmEvent::Status { phase: "load".into(), progress: None });
 
-    let backend = LlamaBackend::init().map_err(|e| format!("llama backend init failed: {e}"))?;
+    if slot.backend.is_none() {
+        slot.backend =
+            Some(LlamaBackend::init().map_err(|e| format!("llama backend init failed: {e}"))?);
+    }
+    let backend = slot.backend.as_ref().ok_or("backend not ready")?;
 
     // GPU offload first; a broken/missing Vulkan device shows up as a load
     // error, so fall back to pure CPU instead of dying.
     let gpu_params = LlamaModelParams::default().with_n_gpu_layers(1000);
-    let loaded = LlamaModel::load_from_file(&backend, &path, &gpu_params)
+    let loaded = LlamaModel::load_from_file(backend, &path, &gpu_params)
         .map(|m| (m, true))
         .or_else(|gpu_err| {
             emit(LlmEvent::Status {
                 phase: "fallback".into(),
                 progress: Some(0.0),
             });
-            LlamaModel::load_from_file(&backend, &path, &LlamaModelParams::default())
+            LlamaModel::load_from_file(backend, &path, &LlamaModelParams::default())
                 .map(|m| (m, false))
                 .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
         })?;
 
-    slot.backend = Some(backend);
     slot.model = Some(loaded.0);
+    slot.kind = Some(kind);
     slot.gpu = loaded.1;
     emit(LlmEvent::Status { phase: "ready".into(), progress: None });
     Ok(())
@@ -455,19 +522,9 @@ fn build_prompt(
         ),
     )
     .map_err(|e| format!("chat message failed: {e}"))?;
-    let mut prompt = model
+    let prompt = model
         .apply_chat_template(&template, &[system, user], true)
         .map_err(|e| format!("chat template failed: {e}"))?;
-    // Qwen3.5 is a thinking model. llama.cpp's template engine does not
-    // accept the `enable_thinking` kwarg, so prefill an immediately closed
-    // think block: the model answers directly instead of streaming its
-    // reasoning (the ThinkFilter stays as a safety net).
-    if !prompt.contains(THINK_OPEN) {
-        prompt.push_str(THINK_OPEN);
-        prompt.push_str("\n\n");
-        prompt.push_str(THINK_CLOSE);
-        prompt.push_str("\n\n");
-    }
     if std::env::var_os("EREADER_DEBUG").is_some() {
         let tail: String = prompt.chars().rev().take(160).collect();
         eprintln!("PROMPT TAIL: {}", tail.chars().rev().collect::<String>());
@@ -541,7 +598,6 @@ fn generate(
 
     let mut out = String::new();
     let mut flusher = Utf8Flusher::new();
-    let mut think = ThinkFilter::new();
     let mut pos = processed as i32;
     let mut produced: i32 = 0;
 
@@ -563,7 +619,6 @@ fn generate(
         if std::env::var_os("EREADER_DEBUG").is_some() && !piece.is_empty() {
             eprintln!("RAW PIECE: {:?}", piece);
         }
-        let piece = think.feed(&piece);
         if !piece.is_empty() {
             out.push_str(&piece);
             channel.send(LlmEvent::Token { text: piece }).ok();
@@ -574,11 +629,6 @@ fn generate(
         ctx.decode(&mut batch).map_err(|e| format!("decode failed: {e}"))?;
         produced += 1;
     }
-    let tail = think.finish();
-    if !tail.is_empty() {
-        out.push_str(&tail);
-        channel.send(LlmEvent::Token { text: tail }).ok();
-    }
     let out = out.trim().to_string();
     if out.is_empty() {
         return Err("the model produced no answer; try selecting less text".into());
@@ -588,6 +638,7 @@ fn generate(
 
 fn run_generate(
     app: AppHandle,
+    kind: ModelKind,
     action: LlmAction,
     text: String,
     lang: String,
@@ -618,34 +669,29 @@ fn run_generate(
     st.cancel.store(false, Ordering::SeqCst);
 
     let result = (|| -> Result<String, String> {
-        let path = model_location(&app)?;
-        if !path.is_file() {
-            #[cfg(target_os = "android")]
-            {
-                let st = state(&app);
-                let mut slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
-                if slot.model.is_none() {
-                    let emit = |ev: LlmEvent| {
-                        channel.send(ev).ok();
-                    };
-                    extract_model_from_asset(MODEL_ASSET_PATH, &path, &emit)?;
-                }
-                slot.loading = false;
-                drop(slot);
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                return Err(format!("model file not found at {}", path.display()));
-            }
-        }
+        let path = model_location(&app, kind)?;
+        ensure_model_available(&app, kind, &|ev: LlmEvent| {
+            channel.send(ev).ok();
+        })?;
 
         let st = state(&app);
+        {
+            // the previous model (if any) is unloaded by ensure_loaded
+            let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
+            info.ready_model = None;
+            info.error = None;
+        }
         let mut slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
         {
             let mut emit = |ev: LlmEvent| {
                 channel.send(ev).ok();
             };
-            ensure_loaded(&mut slot, path, &mut emit)?;
+            ensure_loaded(&mut slot, kind, path, &mut emit)?;
+        }
+        {
+            let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
+            info.ready_model = Some(kind);
+            info.gpu = slot.gpu;
         }
         generate(&mut slot, action, text, &lang, &st.cancel, &channel)
     })();
@@ -657,9 +703,8 @@ fn run_generate(
         }
         Err(message) => {
             channel.send(LlmEvent::Error { message: message.clone() }).ok();
-            let mut slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
             if message != "cancelled" {
-                set_error(&mut slot, message);
+                set_error(&st, message);
             }
         }
     }
@@ -667,14 +712,32 @@ fn run_generate(
 
 #[tauri::command]
 pub fn llm_status(app: AppHandle) -> LlmStatus {
+    // never lock `slot` here: a running generation holds it, and the model
+    // picker polls this while a result streams
     let st = state(&app);
-    let slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
+    let info = st.info.lock().unwrap_or_else(|e| e.into_inner());
+    let download = *st.download.lock().unwrap_or_else(|e| e.into_inner());
+    let models = ModelKind::ALL
+        .iter()
+        .map(|kind| LlmModelInfo {
+            id: kind.id().into(),
+            name: kind.name().into(),
+            description: kind.description().into(),
+            size_bytes: kind.size_bytes(),
+            downloaded: model_location(&app, *kind).map(|p| p.is_file()).unwrap_or(false),
+        })
+        .collect();
     LlmStatus {
-        ready: slot.model.is_some(),
-        loading: slot.loading,
+        ready: info.ready_model.is_some(),
+        ready_model: info.ready_model.map(|kind| kind.id().to_string()),
+        loading: false,
         busy: st.busy.load(Ordering::Relaxed),
-        gpu: slot.gpu,
-        error: slot.error.clone(),
+        downloading: download.is_some(),
+        download_model: download.map(|d| d.model.id().to_string()),
+        download_progress: download.and_then(|d| d.progress),
+        gpu: info.gpu,
+        error: info.error.clone(),
+        models,
     }
 }
 
@@ -684,15 +747,37 @@ pub fn llm_cancel(app: AppHandle) {
     st.cancel.store(true, Ordering::Relaxed);
 }
 
+/// Start downloading a model in the background. The picker polls
+/// `llm_status` for progress; errors are surfaced there too.
+#[tauri::command]
+pub fn llm_prepare(app: AppHandle, model: String) -> Result<(), String> {
+    let kind = ModelKind::parse(&model).ok_or_else(|| format!("unknown model: {model}"))?;
+    // a retry must not keep showing the previous failure in the picker
+    state(&app).info.lock().unwrap_or_else(|e| e.into_inner()).error = None;
+    let task_app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = ensure_model_available(&task_app, kind, &|ev: LlmEvent| {
+            let _ = task_app.emit("llm-event", ev);
+        });
+    });
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn llm_generate(
     app: AppHandle,
     action: String,
     text: String,
     target_lang: Option<String>,
+    model: Option<String>,
     on_token: Channel<LlmEvent>,
 ) -> Result<(), String> {
     let kind = LlmAction::parse(&action).ok_or_else(|| format!("unknown action: {action}"))?;
+    let model = model
+        .as_deref()
+        .map(|id| ModelKind::parse(id).ok_or_else(|| format!("unknown model: {id}")))
+        .transpose()?
+        .unwrap_or(ModelKind::DEFAULT);
     let st = state(&app);
     if text.trim().is_empty() {
         return Err("nothing selected".into());
@@ -708,13 +793,15 @@ pub async fn llm_generate(
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(24).collect::<String>())
         .unwrap_or_else(|| "English".to_string());
-    // hard cap: a 0.8B model with 4k context cannot digest whole chapters
+    // hard cap: a 1-2B model with 4k context cannot digest whole chapters
     let text = if text.chars().count() > 12000 {
         text.chars().take(12000).collect()
     } else {
         text
     };
-    tauri::async_runtime::spawn_blocking(move || run_generate(app, kind, text, lang, on_token));
+    tauri::async_runtime::spawn_blocking(move || {
+        run_generate(app, model, kind, text, lang, on_token)
+    });
     Ok(())
 }
 
@@ -722,51 +809,20 @@ pub async fn llm_generate(
 mod tests {
     use super::*;
 
-    // ThinkFilter: tags split across token boundaries, stray closing tags
-    #[test]
-    fn think_filter_suppresses_split_tags() {
-        let mut f = ThinkFilter::new();
-        let mut out = String::new();
-        for piece in ["<th", "ink> скрытые размышления", "</th", "ink>", " и", "ответ"] {
-            out.push_str(&f.feed(piece));
-        }
-        out.push_str(&f.finish());
-        assert_eq!(out, " иответ");
-    }
-
-    #[test]
-    fn think_filter_drops_stray_close_tag() {
-        let mut f = ThinkFilter::new();
-        let mut out = String::new();
-        // thinking is disabled, yet a lone closing tag slips into the answer
-        for piece in ["« Это\n", "</th", "ink>", "собственно ответ"] {
-            out.push_str(&f.feed(piece));
-        }
-        out.push_str(&f.finish());
-        assert_eq!(out, "« Это\nсобственно ответ");
-    }
-
-    #[test]
-    fn think_filter_keeps_cyrillic_intact() {
-        let mut f = ThinkFilter::new();
-        let mut out = String::new();
-        for piece in ["Утром ", "прошло ", "девять ", "дней."] {
-            out.push_str(&f.feed(piece));
-        }
-        out.push_str(&f.finish());
-        assert_eq!(out, "Утром прошло девять дней.");
-    }
-
-    /// Needs the real 563 MB GGUF and a few seconds of inference; skipped in
-    /// normal runs. Run with: `cargo test -- --ignored`
-    /// `EREADER_TEST_ACTION` / `EREADER_TEST_LANG` override the probe action.
+    /// Needs the real GGUF and a few seconds of inference; skipped in normal
+    /// runs. Run with: `cargo test -- --ignored`
+    /// `EREADER_MODEL_PATH`, `EREADER_TEST_MODEL`, `EREADER_TEST_ACTION` and
+    /// `EREADER_TEST_LANG` override the probe.
     #[test]
     #[ignore]
     fn generates_with_real_model() {
-        let model_path = std::env::var("EREADER_MODEL_PATH")
-            .unwrap_or_else(|_| {
-                format!("{}/resources/models/{MODEL_FILE_NAME}", env!("CARGO_MANIFEST_DIR"))
-            });
+        let kind = match std::env::var("EREADER_TEST_MODEL").as_deref() {
+            Ok("gemma2-2b") => ModelKind::Gemma2_2B,
+            _ => ModelKind::Gemma3_1B,
+        };
+        let model_path = std::env::var("EREADER_MODEL_PATH").unwrap_or_else(|_| {
+            format!("{}/resources/models/{}", env!("CARGO_MANIFEST_DIR"), kind.file_name())
+        });
         let action = match std::env::var("EREADER_TEST_ACTION").as_deref() {
             Ok("translate") => LlmAction::Translate,
             Ok("summarize") => LlmAction::Summarize,
@@ -775,7 +831,7 @@ mod tests {
         let lang = std::env::var("EREADER_TEST_LANG").unwrap_or_else(|_| "English".into());
         let mut slot = EngineSlot::default();
         let mut emit = |_| {};
-        ensure_loaded(&mut slot, PathBuf::from(model_path), &mut emit).expect("model load");
+        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit).expect("model load");
         eprintln!("gpu offload: {}", slot.gpu);
         let cancel = AtomicBool::new(false);
         let channel = Channel::<LlmEvent>::new(|_| Ok(()));

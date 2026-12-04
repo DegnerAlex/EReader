@@ -73,7 +73,11 @@
   right: 16px;
   bottom: 16px;
   width: min(30rem, calc(100vw - 32px));
-  max-height: 46vh;
+  // grow upward as the answer streams: the bottom edge stays anchored and
+  // only the top edge moves. If even the full height is not enough, the
+  // body scrolls instead of leaving the screen.
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   border-radius: 16px;
@@ -158,7 +162,8 @@
   gap: 6px;
   padding: 4px 16px 12px;
   border-top: 1px solid var(--md-outline-variant);
-  background: var(--md-surface-container);
+  // no tinted band behind the chips: same surface as the panel body
+  background: transparent;
 }
 
 .ai-lang-option {
@@ -174,6 +179,7 @@
     background: var(--md-secondary-container);
   }
 
+  // the current language stays accented…
   &.current {
     background: var(--md-secondary-container);
     color: var(--md-on-secondary-container);
@@ -184,6 +190,10 @@
 }
 
 .ai-result-body {
+  flex: 1 1 auto;
+  // without this a flex item refuses to shrink below its content height,
+  // so long answers would overflow the panel instead of scrolling inside it
+  min-height: 0;
   padding: 2px 16px 14px;
   overflow-y: auto;
   // matches the book text: BookReader feeds 16 * textScale + lineHeight in

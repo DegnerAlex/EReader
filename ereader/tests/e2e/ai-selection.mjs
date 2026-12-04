@@ -182,6 +182,74 @@ if (!bottomCase) {
   check.ok("bottom-edge selection keeps the menu inside the window");
 }
 
+// ── click / long-press on a word selects the whole sentence ───────────────
+await page.keyboard.press("Escape");
+await page.waitForSelector(".ai-menu", {state: "detached", timeout: 3000});
+
+const clickPoint = await page.evaluate(() => {
+  const flow = document.querySelector(".book-flow");
+  const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && node.textContent.trim().split(/\s+/).length < 12) node = walker.nextNode();
+  if (!node) return null;
+  (node.parentElement).scrollIntoView({block: "center"});
+  // aim at the middle of the 6th word of the paragraph
+  const words = node.textContent.trim().split(/\s+/);
+  const text = node.textContent;
+  const at = text.indexOf(words[5]);
+  const range = document.createRange();
+  range.setStart(node, at);
+  range.setEnd(node, at + words[5].length);
+  const r = range.getBoundingClientRect();
+  return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+});
+if (!clickPoint) check.fail("no sentence-rich paragraph found for the click test");
+else {
+  await page.mouse.click(clickPoint.x, clickPoint.y);
+  await page.waitForSelector(".ai-menu", {timeout: 3000});
+  const sentence = await page.evaluate(() => document.getSelection().toString());
+  const words = sentence.trim().split(/\s+/).filter(Boolean).length;
+  if (words < 4) {
+    check.fail(`click selected too little: ${JSON.stringify(sentence)} (${words} words)`);
+  } else {
+    check.ok(`click on a word selected the sentence (${words} words)`);
+  }
+}
+
+// long-press (500 ms hold) does the same without a click event
+await page.keyboard.press("Escape");
+await page.waitForSelector(".ai-menu", {state: "detached", timeout: 3000});
+await page.mouse.move(clickPoint.x, clickPoint.y);
+await page.mouse.down();
+await page.waitForTimeout(700);
+const longPressed = await page.evaluate(() => !!document.querySelector(".ai-menu"));
+await page.mouse.up();
+if (!longPressed) {
+  check.fail("long-press did not select the sentence");
+} else {
+  check.ok("long-press on a word selected the sentence");
+}
+await page.keyboard.press("Escape");
+await page.waitForSelector(".ai-menu", {state: "detached", timeout: 3000});
+
+// reopen a plain selection so the following action tests have a menu
+await page.evaluate(() => {
+  const flow = document.querySelector(".book-flow");
+  const walker = document.createTreeWalker(flow, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && !node.textContent.trim()) node = walker.nextNode();
+  const range = document.createRange();
+  range.setStart(node, 0);
+  range.setEnd(node, Math.min(30, node.textContent.length));
+  const sel = document.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document
+    .querySelector(".reader-container")
+    .dispatchEvent(new PointerEvent("pointerup", {bubbles: true}));
+});
+await page.waitForSelector(".ai-menu", {timeout: 3000});
+
 await page.click(".ai-menu-btn:first-child");
 await page.waitForSelector(".ai-result", {timeout: 3000});
 const result = await page.evaluate(() => ({
@@ -202,8 +270,47 @@ if (result.request?.action !== "explain") {
   check.fail("backend received empty selection text");
 } else if (result.request.targetLang !== "English") {
   check.fail("explain should carry the default answer language: " + JSON.stringify(result.request));
+} else if (result.request.model !== "gemma3-1b") {
+  check.fail("wrong on-device model: " + JSON.stringify(result.request));
 } else {
-  check.ok("backend got action=explain with answer language English");
+  check.ok("backend got action=explain, language English, model gemma3-1b");
+}
+
+// the result window is bottom-anchored: a long answer grows upward and stays
+// inside the screen, a shorter one shrinks from the top without moving the
+// bottom edge
+const panelGeometry = await page.evaluate(() => {
+  const panel = document.querySelector(".ai-result");
+  const body = document.querySelector(".ai-result-body");
+  const rect = (el) => {
+    const r = el.getBoundingClientRect();
+    return {top: r.top, bottom: r.bottom, height: r.height};
+  };
+  const before = rect(panel);
+  body.textContent = "A long translation. ".repeat(400);
+  const tall = rect(panel);
+  const tallBody = {scroll: body.scrollHeight, client: body.clientHeight};
+  body.textContent = "Short answer.";
+  const short = rect(panel);
+  return {vh: window.innerHeight, before, tall, short, tallBody};
+});
+if (Math.abs(panelGeometry.tall.bottom - panelGeometry.before.bottom) > 1) {
+  check.fail(`long answer moved the panel bottom: ${JSON.stringify(panelGeometry)}`);
+} else if (panelGeometry.tall.height <= panelGeometry.before.height) {
+  check.fail(`long answer did not grow the panel: ${JSON.stringify(panelGeometry)}`);
+} else if (panelGeometry.tall.top < 8) {
+  check.fail(`long answer left the top of the screen: ${JSON.stringify(panelGeometry)}`);
+} else if (panelGeometry.tallBody.scroll <= panelGeometry.tallBody.client) {
+  check.fail(`long answer did not scroll inside the panel: ${JSON.stringify(panelGeometry)}`);
+} else {
+  check.ok("long answer grows the panel upward, inside the screen");
+}
+if (Math.abs(panelGeometry.short.bottom - panelGeometry.before.bottom) > 1) {
+  check.fail(`short answer moved the panel bottom: ${JSON.stringify(panelGeometry)}`);
+} else if (panelGeometry.short.height >= panelGeometry.tall.height) {
+  check.fail(`short answer did not shrink the panel: ${JSON.stringify(panelGeometry)}`);
+} else {
+  check.ok("short answer shrinks from the top, bottom edge stays put");
 }
 
 // Escape peels the result panel, then the book stays open
