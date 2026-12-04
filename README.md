@@ -4,9 +4,8 @@ A cross-platform e-reader for Linux and Android, built with Tauri 2, Preact
 and [foliate-js](https://github.com/johnfactotum/foliate-js), with an
 on-device AI assistant (Gemma via llama.cpp) — no account, no cloud, no
 telemetry.
-<img width="400" alt="photo_2026-12-04_14-53-51" src="https://github.com/user-attachments/assets/372c05d6-aabe-4d5c-929f-077a9d64af06" />
 
-
+<img width="600" alt="image" src="https://github.com/user-attachments/assets/cd23aa61-d980-4f68-9921-52cbc50e040a" />
 
 
 ## Features
