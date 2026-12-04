@@ -434,19 +434,30 @@ fn ensure_loaded(
     let backend = slot.backend.as_ref().ok_or("backend not ready")?;
 
     // GPU offload first; a broken/missing Vulkan device shows up as a load
-    // error, so fall back to pure CPU instead of dying.
-    let gpu_params = LlamaModelParams::default().with_n_gpu_layers(1000);
-    let loaded = LlamaModel::load_from_file(backend, &path, &gpu_params)
-        .map(|m| (m, true))
-        .or_else(|gpu_err| {
-            emit(LlmEvent::Status {
-                phase: "fallback".into(),
-                progress: Some(0.0),
-            });
-            LlamaModel::load_from_file(backend, &path, &LlamaModelParams::default())
-                .map(|m| (m, false))
-                .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
-        })?;
+    // error, so fall back to pure CPU instead of dying. The 32-bit Android
+    // ABIs are built without the Vulkan backend at all (the C++ Vulkan
+    // headers do not support them), so ask the backend whether it can offload
+    // before asking for GPU layers — otherwise the load would silently
+    // succeed on the CPU while claiming GPU offload.
+    let can_offload = backend.supports_gpu_offload();
+    let loaded = if can_offload {
+        let gpu_params = LlamaModelParams::default().with_n_gpu_layers(1000);
+        LlamaModel::load_from_file(backend, &path, &gpu_params)
+            .map(|m| (m, true))
+            .or_else(|gpu_err| {
+                emit(LlmEvent::Status {
+                    phase: "fallback".into(),
+                    progress: Some(0.0),
+                });
+                LlamaModel::load_from_file(backend, &path, &LlamaModelParams::default())
+                    .map(|m| (m, false))
+                    .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
+            })?
+    } else {
+        LlamaModel::load_from_file(backend, &path, &LlamaModelParams::default())
+            .map(|m| (m, false))
+            .map_err(|cpu_err| format!("model load failed (cpu: {cpu_err})"))?
+    };
 
     slot.model = Some(loaded.0);
     slot.kind = Some(kind);

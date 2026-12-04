@@ -21,13 +21,22 @@
 # Release build:
 #     make android-release
 
-.PHONY: android-init android-release linux-release appimage deb rpm clean-bundles \
-	release release-create release-upload release-tag version
+.PHONY: android-init android-release android-release-aarch64 android-release-armv7 \
+	android-release-i686 android-release-x86_64 linux-release appimage deb rpm \
+	clean-bundles release release-create release-upload release-tag version
 
-# release apk for 64-bit ARM devices. armv7 is not built: llama.cpp's
-# Vulkan backend does not cross-compile for 32-bit ARM, and a device with
-# 4 GB of RAM (the minimum for the on-device model) is aarch64 anyway.
-ANDROID_TARGETS := --target aarch64
+# Release APKs for every ABI Tauri supports:
+#   aarch64 (arm64-v8a), armv7 (armeabi-v7a), i686 (x86), x86_64
+#
+# The 64-bit ABIs (aarch64, x86_64) get the Vulkan GPU offload; the 32-bit
+# ones are built CPU-only — llama.cpp's ggml-vulkan does not compile for
+# 32-bit targets (the C++ Vulkan headers switch to
+# VK_USE_64_BIT_PTR_DEFINES=0 there, which breaks the handle types). See
+# src-tauri/Cargo.toml.
+#
+# Override the set from the command line, e.g.
+#     make android-release ANDROID_TARGETS="--target aarch64"
+ANDROID_TARGETS := --target aarch64 --target armv7 --target i686 --target x86_64
 
 android-init:
 	docker compose run --rm ereader cargo tauri android init
@@ -38,6 +47,19 @@ android-init:
 android-release:
 	docker compose run --rm ereader sh -c \
 		"GRADLE_OPTS=-Xmx2g cargo tauri android build $(ANDROID_TARGETS)"
+
+# single-ABI release builds (faster, useful while debugging one ABI)
+android-release-aarch64:
+	$(MAKE) android-release ANDROID_TARGETS="--target aarch64"
+
+android-release-armv7:
+	$(MAKE) android-release ANDROID_TARGETS="--target armv7"
+
+android-release-i686:
+	$(MAKE) android-release ANDROID_TARGETS="--target i686"
+
+android-release-x86_64:
+	$(MAKE) android-release ANDROID_TARGETS="--target x86_64"
 
 # ── Linux release bundles ───────────────────────────────────────────────────
 # Built inside the ereader container (Rust + Node toolchain, repo at /srv).

@@ -55,8 +55,17 @@ ureq = "2"
 [target.'cfg(target_os = "linux")'.dependencies]
 llama-cpp-2 = { version = "0.1.161", features = ["vulkan"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
+# 64-bit Android: Vulkan offload.
+# 32-bit Android (armv7, i686): CPU-only llama.cpp — the C++ Vulkan headers
+# switch to VK_USE_64_BIT_PTR_DEFINES=0 there, which turns the handle types
+# (vk::Buffer and friends) into plain uint64_t, and ggml-vulkan does not
+# compile against them. The cfg blocks are mutually exclusive on purpose:
+# Cargo would otherwise merge the feature sets of the same crate.
+[target.'cfg(all(target_os = "android", any(target_arch = "aarch64", target_arch = "x86_64")))'.dependencies]
 llama-cpp-2 = { version = "0.1.161", features = ["vulkan"] }
+
+[target.'cfg(all(target_os = "android", any(target_arch = "arm", target_arch = "x86")))'.dependencies]
+llama-cpp-2 = "0.1.161"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

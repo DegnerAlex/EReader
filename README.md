@@ -130,6 +130,13 @@ make deb
 make rpm
 ```
 
+The Android APK is built for every supported ABI (`aarch64`, `armv7`,
+`i686`, `x86_64`):
+
+```sh
+make android-release
+```
+
 Releases are published with the GitHub CLI — the version comes from
 `ereader/src-tauri/tauri.conf.json`:
 

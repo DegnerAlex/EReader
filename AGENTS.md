@@ -411,9 +411,22 @@ pnpm test:e2e
 ## 10. Android
 
 - Identifier: `me.ergofox.ereader`; `minSdk 24`, `targetSdk 37`.
-- `make android-release` builds `--target aarch64` only (llama.cpp's Vulkan
-  backend does not cross-compile for 32-bit ARM, and a device with 4 GB of
-  RAM is aarch64 anyway).
+- `make android-release` builds **all four** ABIs Tauri supports:
+  `aarch64`, `armv7`, `i686`, `x86_64`. Single-ABI builds:
+  `make android-release-aarch64` / `-armv7` / `-i686` / `-x86_64`, or
+  override `ANDROID_TARGETS` directly.
+- **Vulkan is only compiled into the 64-bit ABIs.** `src-tauri/Cargo.toml`
+  has two mutually exclusive `cfg` blocks: `aarch64`/`x86_64` get
+  `llama-cpp-2` with the `vulkan` feature, `arm`/`x86` (32-bit) get the
+  CPU-only build. Reason: llama.cpp's ggml-vulkan does not compile for
+  32-bit targets — the C++ Vulkan headers switch to
+  `VK_USE_64_BIT_PTR_DEFINES=0` there, which turns the handle types
+  (`vk::Buffer` and friends) into plain `uint64_t` and breaks
+  `ggml-vulkan-debug.cpp`. The two cfg blocks must stay disjoint: Cargo
+  merges the feature sets of the same crate otherwise.
+- `llm.rs` asks `backend.supports_gpu_offload()` before requesting GPU
+  layers, so the CPU-only builds do not claim a GPU offload that never
+  happened.
 - **LLM models are not bundled:** `gemma-3-1b-it-Q4_K_M.gguf` (806 MB) and
   `gemma-2-2b-it-Q4_K_M.gguf` (1.7 GB) live in `<app data dir>/models/`.
   The model picker downloads the selected one on demand (Rust `ureq`,
