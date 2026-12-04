@@ -61,7 +61,7 @@ upstream Tauri template and is not maintained; prefer this file and
     │       ├── FileBrowser.tsx     library list, sorting, navigation
     │       ├── FileBrowser.scss / .mobile.scss
     │       ├── ReaderControls.tsx  flow toggle, typography, background, model
-    │       ├── ReaderControls.scss
+    │       ├── ReaderControls.scss / .mobile.scss
     │       ├── ModelPicker.tsx     model choice + download progress dialog
     │       ├── ModelPicker.scss / .mobile.scss
     │       ├── SelectionActions.tsx  AI selection menu + streaming panel
@@ -74,6 +74,7 @@ upstream Tauri template and is not maintained; prefer this file and
     │       │   ├── section-dom.ts       section HTML -> DOM + BookSection type
     │       │   ├── flow-metrics.ts      pure fraction/locate/section math
     │       │   ├── background.ts        reading background resolver
+    │       │   ├── sentence.ts          click/long-press -> sentence range helpers
     │       │   └── llm.ts               selection actions client + types
     │       └── books.tsx           extensions, icons, TOC flatten, textScaleCss
     ├── src-tauri/
@@ -228,8 +229,21 @@ The default reading engine. Hard-won details — do not simplify them:
 - `flow-metrics.ts`: pure math for fraction ↔ section/offset. Keep it pure and
   testable.
 - `background.ts`: `resolveBackground()` handles the mobile tinted background.
+- `sentence.ts`: `caretAtPoint` / `sentenceAt` / `attachLongPress` — turn a
+  click or long-press into the sentence `Range` the AI menu acts on.
 - `books.tsx`: `EBOOK_EXTENSIONS` (epub, mobi, azw3, azw, fb2, fbz, cbz),
   `isEbook`, `iconFor`, `flattenToc`, `joinPath`, `textScaleCss`.
+
+### AI selection chrome (`SelectionActions.tsx`)
+
+- The floating menu clamps into the window (`fitMenu` measures after render).
+- The result panel is **bottom-anchored**: a long answer grows upward, a
+  shorter one shrinks from the top, the bottom edge never moves. Dragging
+  stores the *bottom* distance (`pos.y`), not the top, so streamed growth
+  stays on-screen; the body scrolls inside `max-height` (flex
+  `min-height: 0`).
+- Language chips: the current language is accent-filled; the picker strip
+  itself stays untinted.
 
 ### Mobile storage (`src/storage.ts`)
 
@@ -295,6 +309,12 @@ not do it casually; the user has lost saved state this way before.
   makes them win the cascade at equal specificity.
 - Keep semantic token names when deduplicating. Remove dead rules rather than
   leaving both old and new spellings.
+- Inactive buttons in the two top bars (file list + reader) and the reader
+  controls strip are **flat** (no fill): the bars already carry the surface
+  color and state layers show on hover/press only. Active toggles keep the
+  `is-primary` accent. The rule lives in `App.dark.scss`
+  (`.app .navbar.topbar .button:not(.is-primary)`) plus the strip's own ghost
+  rule in `ReaderControls.scss`.
 
 ---
 
@@ -358,6 +378,12 @@ pnpm test:e2e
   `position-persist`, `refactor-check` (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
+- The harness stub `llm_generate` mimics `llm.rs`: it streams raw tokens
+  (leading/trailing whitespace included) with ~12 ms delays between pieces
+  and sends the **trimmed** text in `done`. Tests that assert a finished
+  answer must wait for `.ai-result:not(.loading)`; the streaming panel
+  assertions rely on this whitespace mismatch, so do not "clean up" the
+  stub reply.
 - Environment: `BASE_URL`, `BROWSER`, `BOOKS_DIR`, `DIST_DIR`, `PORT`,
   `PLAYWRIGHT_BROWSERS_PATH`.
 - The suite needs the sample book
@@ -397,9 +423,15 @@ pnpm test:e2e
 - `src-tauri/gen/android/` is committed and **hand-patched**:
   - release signing in `app/build.gradle.kts` reads
     `src-tauri/keystore.properties`;
-  - launcher icons are custom (regenerate with
-    `cargo tauri icon src-tauri/icons/app-icon.png` — it rewrites the
-    mipmap PNGs in place);
+  - launcher icons are custom. `app-icon.png` is the **square** 1024×1024
+    render of `src-tauri/icons/icon.svg` (artwork centered at ~56% with
+    margins) — do NOT rasterize `public/icon.svg` (400×320, 5:4) as the
+    source, it has almost no horizontal padding and crops the art. Regenerate
+    with `cargo tauri icon src-tauri/icons/app-icon.png` (rewrites the
+    mipmap PNGs in place). Note: the Android `ic_launcher_foreground` is
+    derived from the **trimmed** artwork, so it fills the mask-overflow
+    canvas regardless of the source padding — the launcher masks only the
+    central ~66%, so the foreground still needs an art-size fix there.
   - `MainActivity.kt` applies edge-to-edge system-bar insets and forwards the
     hardware back button to `window.__androidBackHandler`.
 - `make android-init` regenerates the project and would discard these patches.
@@ -439,6 +471,15 @@ pnpm test:e2e
 - **LLM channel ordering:** Tauri `Channel` queues any message whose index
   does not arrive in exact 0..n order; the test stub therefore keeps a
   per-channel sequence counter, not a global one.
+- **LLM streaming whitespace:** `llm.rs` streams raw token pieces and sends
+  the **trimmed** string in `Done`. The frontend therefore drops leading
+  whitespace and holds back a trailing whitespace run while streaming
+  (`runAction` in `BookReader.tsx`), so the answer panel never reflows when
+  generation finishes. Keep the two sides in sync or the panel visibly
+  jumps at done (covered by `ai-selection`).
+- **AI result panel sizing:** the panel is bottom-anchored and its drag
+  position stores the bottom edge; `ai-result-body` needs flex
+  `min-height: 0` or long answers overflow instead of scrolling.
 
 - **Paginator position carry-over:** see §4. `init()` overwrites the fraction;
   snapshot before calling it.
