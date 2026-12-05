@@ -32,6 +32,7 @@ import type {FlatTocItem, TocItem} from "./books";
 import {flattenToc} from "./books";
 import type {ReadingPosition} from "../settings";
 import {ReaderControls} from "./ReaderControls";
+import type {ReaderControlsValues} from "./ReaderControls";
 import {SelectionActions} from "./SelectionActions";
 import {SeamlessReader} from "./BookReader/SeamlessReader";
 import {PaginatedReader} from "./BookReader/PaginatedReader";
@@ -76,11 +77,9 @@ interface BookReaderProps {
     onTranslateLang: (lang: string) => void;
     onToggleToc: () => void;
     onToggleControls: () => void;
-    onToggleFlow: () => void;
     onClose: () => void;
-    onTextScale: (scale: number) => void;
-    onLineHeight: (value: number) => void;
-    onReadingBackground: (value: string) => void;
+    // the control strip owns its actions; BookReader only forwards the patch
+    onControlsChange: (patch: Partial<ReaderControlsValues>) => void;
     onLoaded: (toc: FlatTocItem[]) => void;
     onRelocate: (detail: LocationDetail) => void;
     onError: (message: string) => void;
@@ -306,11 +305,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             progress,
             onToggleToc,
             onToggleControls,
-            onToggleFlow,
             onClose,
-            onTextScale,
-            onLineHeight,
-            onReadingBackground,
+            onControlsChange,
         } = this.props;
         const {book, fixedLayout} = this.state;
         const engineProps = {
@@ -379,10 +375,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                             readingBackground={readingBackground}
                             llmModel={this.props.llmModel}
                             onOpenModelPicker={this.props.onOpenModelPicker}
-                            onTextScale={onTextScale}
-                            onLineHeight={onLineHeight}
-                            onReadingBackground={onReadingBackground}
-                            onToggleFlow={onToggleFlow}
+                            onChange={onControlsChange}
                         />
                     </div>
                 )}

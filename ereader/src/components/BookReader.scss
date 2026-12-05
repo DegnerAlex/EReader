@@ -16,8 +16,6 @@
 
 @use "BookReader.mobile" as *;
 
-// ── book reader screen ─────────────────────────────────────────────────────
-
 // the reader top bar has no bottom border: the separator is drawn by the
 // second toolbar row below it
 .navbar.topbar.topbar-plain {
@@ -65,7 +63,7 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  background: var(--md-surface-container);
+  background: var(--md-color-panel-top);
   border-bottom: 1px solid var(--md-outline-variant);
   padding: 0.35rem 1rem;
 }
@@ -238,7 +236,7 @@ foliate-view {
   align-items: center;
   flex: none;
   position: relative;
-  background: var(--md-surface);
+  background: var(--md-color-panel-bottom);
   border-top: 1px solid var(--md-outline-variant);
   padding: 1rem;
 

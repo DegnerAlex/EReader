@@ -249,11 +249,24 @@ The default reading engine. Hard-won details — do not simplify them:
   `.seamless-section` wrappers and exposes the `BookSection` type.
 - `flow-metrics.ts`: pure math for fraction ↔ section/offset. Keep it pure and
   testable.
-- `background.ts`: `resolveBackground()` handles the mobile tinted background.
+- `background.ts`: `resolveBackground()` resolves the `--md-reading-panel`
+  preset token to a concrete color (CSS variables do not cross into the
+  paginator iframes) and `normalizeBackground()` migrates older saved values.
 - `sentence.ts`: `caretAtPoint` / `sentenceAt` / `attachLongPress` — turn a
   click or long-press into the sentence `Range` the AI menu acts on.
 - `books.tsx`: `EBOOK_EXTENSIONS` (epub, mobi, azw3, azw, fb2, fbz, cbz),
   `isEbook`, `iconFor`, `flattenToc`, `joinPath`, `textScaleCss`.
+
+### Control strip (`ReaderControls.tsx`)
+
+- The strip owns its actions end to end: it clamps text scale (`0.5..3`) and
+  line height (`1.2..2.4`), persists the settings it owns (`saveTextScale`,
+  `saveLineHeight`, `saveReadingBackground`) and hands a
+  `Partial<ReaderControlsValues>` patch to the parent through one `onChange`.
+  `BookReader` forwards it, `App` only does `setState(patch)` — do not add
+  per-control callbacks to `App` again.
+- `flowMode` is session state (not persisted); the model button stays a plain
+  callback because the picker dialog is owned by `App`.
 
 ### AI selection chrome (`SelectionActions.tsx`)
 
@@ -315,6 +328,20 @@ not do it casually; the user has lost saved state this way before.
   `--md-color-panel-top` / `--md-color-panel-bottom` are tinted on mobile
   (`#fef7ff` / `#fefefe`) and neutral on desktop. These tokens were removed
   once by accident and had to be restored; keep them.
+- `.navbar.topbar` paints `var(--md-color-panel-top)` from the global rule in
+  `App.dark.scss`; the component stylesheets do not set it. `main.tsx` imports
+  `App.scss` **after** `./App`, so the global rule is emitted last and wins
+  anyway - a different token there silently overrides the components (this is
+  why the top bar used to ignore the panel token). `topbar-style` covers it.
+- The reader background preset "Panel color" is `--md-reading-panel`
+  (`BookReader/background.ts`), not `--md-surface`: desktop resolves it to the
+  panel gray (`#f1f1f3`, `#242428` in dark), mobile to the tinted
+  `--md-surface` (`color-mix(in srgb, #fef7ff 26%, #fefefe)`), so the reading
+  area blends with the app instead of turning plain white. The preset value is
+  a token; `resolveBackground()` turns it into a concrete color because CSS
+  variables do not cross into the paginator iframes. Older settings stored a
+  surface/panel token and are migrated in memory (`normalizeBackground`).
+  `reading-background` covers it.
 - Mobile styling must cover **both** orientations:
   - portrait: `@media (orientation: portrait) and (max-width: 500px)`
   - landscape: `@media (orientation: landscape) and (max-height: 500px)`
@@ -395,9 +422,10 @@ pnpm test:e2e
 ```
 
 - Tests: `nav-check`, `sort-check`, `file-tooltip`, `file-rows`,
-  `splash-check`, `mobile-toolbar`, `ai-selection`, `model-picker`,
-  `scroll-check`, `deep-walk`, `scroll-stability`, `internal-links`,
-  `position-persist`, `refactor-check` (WebKit + Chromium).
+  `topbar-style`, `reading-background`, `splash-check`, `mobile-toolbar`,
+  `ai-selection`, `model-picker`, `scroll-check`, `deep-walk`,
+  `scroll-stability`, `internal-links`, `position-persist`,
+  `refactor-check` (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - The harness stub `llm_generate` mimics `llm.rs`: it streams raw tokens

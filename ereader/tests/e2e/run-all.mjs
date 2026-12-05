@@ -30,6 +30,8 @@ const CASES = [
   { file: "sort-check.mjs", browser: "chromium" },
   { file: "file-tooltip.mjs", browser: "chromium" },
   { file: "file-rows.mjs", browser: "chromium" },
+  { file: "topbar-style.mjs", browser: "chromium" },
+  { file: "reading-background.mjs", browser: "chromium" },
   { file: "splash-check.mjs", browser: "chromium" },
   { file: "mobile-toolbar.mjs", browser: "webkit" },
   { file: "ai-selection.mjs", browser: "webkit" },

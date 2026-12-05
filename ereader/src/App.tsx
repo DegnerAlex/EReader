@@ -31,13 +31,10 @@ import {
   getLlmModel,
   saveFolder,
   saveFolderHandle,
-  saveLineHeight,
   saveNameSort,
-  saveReadingBackground,
   saveReadingPosition,
   saveDateSort,
   saveDeepScan,
-  saveTextScale,
   saveTocOpen,
   saveTranslateLang,
   saveLlmModel,
@@ -60,6 +57,7 @@ import { BookReader } from "./components/BookReader";
 import type { FlowMode, LocationDetail } from "./components/BookReader";
 import { ModelPicker } from "./components/ModelPicker";
 import { DEFAULT_LLM_MODEL, llmStatus } from "./components/BookReader/llm";
+import { normalizeBackground } from "./components/BookReader/background";
 import "./App.scss";
 
 // browser / device flavor is fixed for the whole session
@@ -171,7 +169,9 @@ class App extends Component<Record<string, never>, AppState> {
       if (value && value >= 1.0 && value <= 3.0) this.setState({ lineHeight: value });
     });
     void getReadingBackground().then((value) => {
-      if (value) this.setState({ readingBackground: value });
+      // older builds stored the panel preset as a surface token; migrate it
+      // in memory so the panel swatch lights up and the right color is used
+      if (value) this.setState({ readingBackground: normalizeBackground(value) });
     });
     void getTocOpen().then((open) => {
       if (open != null) this.setState({ tocOpen: open });
@@ -656,24 +656,10 @@ class App extends Component<Record<string, never>, AppState> {
             onToggleControls={() =>
               this.setState({ controlsOpen: !controlsOpen })
             }
-            onToggleFlow={() =>
-              this.setState({
-                flowMode: flowMode === "scrolled" ? "paginated" : "scrolled",
-              })
-            }
             onClose={this.closeBook}
-            onTextScale={(scale) => {
-              this.setState({ textScale: scale });
-              void saveTextScale(scale);
-            }}
-            onLineHeight={(value) => {
-              this.setState({ lineHeight: value });
-              void saveLineHeight(value);
-            }}
-            onReadingBackground={(value) => {
-              this.setState({ readingBackground: value });
-              void saveReadingBackground(value);
-            }}
+            // the strip clamps and persists its settings; the session only
+            // takes the resulting values
+            onControlsChange={(patch) => this.setState(patch)}
             onLoaded={(tocItems) => {
               this.setState({ toc: tocItems });
             }}

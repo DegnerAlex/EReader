@@ -33,9 +33,10 @@
   --md-color-panel-top: #f1f1f3;
   --md-color-panel-bottom: #ffffff;
 
-  // panels carry only a light accent tint so the app and the Android
-  // system bars read as one surface (mobile only)
-  --md-tinted-panel: color-mix(in srgb, var(--md-primary) 6%, var(--md-surface-container));
+  // the "Panel color" reading preset: desktop reads on the panel gray,
+  // mobile on the tinted surface (App.mobile.scss). Kept as one token so
+  // the swatch preview, the seamless flow and the paginator agree.
+  --md-reading-panel: #f1f1f3;
   --md-on-surface: #1c1c1e;
   --md-on-surface-variant: #5f5f64;
   --md-outline: #8a8a8f;

@@ -25,34 +25,76 @@ import {
     FaTextHeight,
 } from "react-icons/fa6";
 import type {FlowMode} from "./BookReader";
+import {PANEL_BACKGROUND} from "./BookReader/background";
 import {modelLabel} from "./BookReader/llm";
+import {saveLineHeight, saveReadingBackground, saveTextScale} from "../settings";
 import "./ReaderControls.scss";
 
-export interface ReaderControlsProps {
+// the reader settings the strip owns; the parent keeps the current values and
+// applies the patch the strip emits
+export interface ReaderControlsValues {
     flowMode: FlowMode;
     textScale: number;
     lineHeight: number;
     readingBackground: string;
-    llmModel: string;
-    onOpenModelPicker: () => void;
-    onTextScale: (scale: number) => void;
-    onLineHeight: (value: number) => void;
-    onReadingBackground: (value: string) => void;
-    onToggleFlow: () => void;
 }
 
-// background presets: white (default), gray paper, yellowed paper
+export interface ReaderControlsProps extends ReaderControlsValues {
+    llmModel: string;
+    onOpenModelPicker: () => void;
+    /** receives only the values the strip changed */
+    onChange: (patch: Partial<ReaderControlsValues>) => void;
+}
+
+const MIN_TEXT_SCALE = 0.5;
+const MAX_TEXT_SCALE = 3;
+const MIN_LINE_HEIGHT = 1.2;
+const MAX_LINE_HEIGHT = 2.4;
+const DEFAULT_TEXT_SCALE = 1;
+const DEFAULT_LINE_HEIGHT = 1.6;
+
+// background presets: white (default), panel color, gray paper, yellowed paper
 const READING_BACKGROUNDS = [
     {name: "White background", code: "white", value: "#ffffff"},
-    // follows the top bar color in both color schemes
-    {name: "Panel color", code: "panel", value: "var(--md-surface-container)"},
+    // the panel preset: desktop panel gray, mobile tinted surface
+    {name: "Panel color", code: "panel", value: PANEL_BACKGROUND},
     {name: "Gray paper", code: "grayed", value: "#e0e0dd"},
     {name: "Yellowed paper", code: "yellowed", value: "#eae0c0"},
 ];
 
-// presentation-only control strip: background presets, text size group,
-// line spacing group, and the layout mode toggle (pinned right)
+const clamp = (value: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, value));
+
+// the control strip owns all of its actions: it clamps the next value, writes
+// the persisted settings itself and hands the resulting patch to the reader
+// session (which feeds the engines). BookReader/App only apply the patch.
 export class ReaderControls extends Component<ReaderControlsProps> {
+    private setTextScale = (scale: number) => {
+        const textScale = clamp(scale, MIN_TEXT_SCALE, MAX_TEXT_SCALE);
+        if (textScale === this.props.textScale) return;
+        void saveTextScale(textScale);
+        this.props.onChange({textScale});
+    };
+
+    private setLineHeight = (value: number) => {
+        const lineHeight = clamp(value, MIN_LINE_HEIGHT, MAX_LINE_HEIGHT);
+        if (lineHeight === this.props.lineHeight) return;
+        void saveLineHeight(lineHeight);
+        this.props.onChange({lineHeight});
+    };
+
+    private setReadingBackground = (value: string) => {
+        if (value === this.props.readingBackground) return;
+        void saveReadingBackground(value);
+        this.props.onChange({readingBackground: value});
+    };
+
+    private toggleFlow = () => {
+        this.props.onChange({
+            flowMode: this.props.flowMode === "scrolled" ? "paginated" : "scrolled",
+        });
+    };
+
     render() {
         const {
             flowMode,
@@ -61,10 +103,6 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             readingBackground,
             llmModel,
             onOpenModelPicker,
-            onTextScale,
-            onLineHeight,
-            onReadingBackground,
-            onToggleFlow,
         } = this.props;
         return (
             <div className="reader-controls">
@@ -74,7 +112,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                             key={value}
                             className="swatch-btn"
                             title={name}
-                            onClick={() => onReadingBackground(value)}
+                            onClick={() => this.setReadingBackground(value)}
                         >
                             <FaFillDrip/>&nbsp;
                             <span
@@ -91,21 +129,21 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     <Button
                         className="control-btn"
                         title="Decrease text size"
-                        onClick={() => onTextScale(Math.max(0.5, textScale / 1.1))}
+                        onClick={() => this.setTextScale(textScale / 1.1)}
                     >
                         <span className="letter-a">A&nbsp;-</span>
                     </Button>
                     <Button
                         className="control-btn"
                         title="Reset text size"
-                        onClick={() => onTextScale(1)}
+                        onClick={() => this.setTextScale(DEFAULT_TEXT_SCALE)}
                     >
                         <FaRotateLeft/>
                     </Button>
                     <Button
                         className="control-btn"
                         title="Increase text size"
-                        onClick={() => onTextScale(Math.min(3, textScale * 1.1))}
+                        onClick={() => this.setTextScale(textScale * 1.1)}
                     >
                         <span className="letter-a">A&nbsp;+</span>
                     </Button>
@@ -119,7 +157,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     <Button
                         className="control-btn"
                         title="Decrease line spacing"
-                        onClick={() => onLineHeight(Math.max(1.2, lineHeight / 1.1))}
+                        onClick={() => this.setLineHeight(lineHeight / 1.1)}
                     >
                         <FaTextHeight/>
                         &nbsp;-
@@ -127,14 +165,14 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     <Button
                         className="control-btn"
                         title="Reset line spacing"
-                        onClick={() => onLineHeight(1.6)}
+                        onClick={() => this.setLineHeight(DEFAULT_LINE_HEIGHT)}
                     >
                         <FaRotateLeft/>
                     </Button>
                     <Button
                         className="control-btn"
                         title="Increase line spacing"
-                        onClick={() => onLineHeight(Math.min(2.4, lineHeight * 1.1))}
+                        onClick={() => this.setLineHeight(lineHeight * 1.1)}
                     >
                         <FaTextHeight/> &nbsp;+
                     </Button>
@@ -155,7 +193,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     <Button
                         className="control-btn flow-btn"
                         title={flowMode === "scrolled" ? "Paginated mode" : "Scrolling mode"}
-                        onClick={onToggleFlow}
+                        onClick={this.toggleFlow}
                     >
                         {flowMode === "scrolled" ? <FaTableColumns/> : <FaTableList/>}
                     </Button>

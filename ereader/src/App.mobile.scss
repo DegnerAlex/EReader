@@ -20,6 +20,9 @@
     // the mobile palette, expressed directly through the surface tokens
     --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
     --md-surface: color-mix(in srgb, #fef7ff 26%, #fefefe);
+    // the "Panel color" reading preset follows the tinted surface, so the
+    // reading area matches the app instead of turning plain white
+    --md-reading-panel: var(--md-surface);
     // the top bar / bottom panel colors, as before the tint experiment
     --md-color-panel-top: #fef7ff;
     --md-color-panel-bottom: #fefefe;
@@ -32,6 +35,7 @@
   html:root {
     --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
     --md-surface: color-mix(in srgb, #fef7ff 26%, #fefefe);
+    --md-reading-panel: var(--md-surface);
     --md-color-panel-top: #fef7ff;
     --md-color-panel-bottom: #fefefe;
   }
