@@ -529,8 +529,11 @@ class App extends Component<Record<string, never>, AppState> {
   };
 
   // folders first, then files by the active tri-state sort key
-  private applySorting = () => {
-    const { nameSort, dateSort } = this.state;
+  //
+  // the sort keys are passed in explicitly: `setState` only writes
+  // `_nextState` in preact, `this.state` is refreshed by the next render.
+  // Reading it right after a `setState` would sort by the previous key.
+  private applySorting = (nameSort = this.state.nameSort, dateSort = this.state.dateSort) => {
     const byName = (a: FileEntry, b: FileEntry) => a.name.localeCompare(b.name);
     const byDate = (a: FileEntry, b: FileEntry) => {
       const at = a.mtime ? a.mtime.getTime() : 0;
@@ -558,7 +561,8 @@ class App extends Component<Record<string, never>, AppState> {
           : "off";
     this.setState({ nameSort: next, dateSort: "off" });
     void saveNameSort(next);
-    this.applySorting();
+    // sort with the NEW keys, not with the ones still pending in state
+    this.applySorting(next, "off");
   };
 
   private cycleDateSort = () => {
@@ -570,7 +574,7 @@ class App extends Component<Record<string, never>, AppState> {
           : "off";
     this.setState({ nameSort: "off", dateSort: next });
     void saveDateSort(next);
-    this.applySorting();
+    this.applySorting("off", next);
   };
 
   private handleRelocate = (detail: LocationDetail) => {

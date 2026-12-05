@@ -37,6 +37,7 @@ is needed for the full suite.
 | test | browser | checks |
 | --- | --- | --- |
 | `nav-check.mjs` | Chromium | folder navigation stays inside the library root, `..` visibility, no store drift |
+| `sort-check.mjs` | Chromium | the sort buttons re-sort the list immediately (the label and the order never disagree) |
 | `splash-check.mjs` | Chromium | static splash renders before JS and is dismissed after mount |
 | `mobile-toolbar.mjs` | WebKit | gear keeps the back button's inset on the right in both mobile orientations |
 | `ai-selection.mjs` | WebKit | selection pops the AI menu (in-window placement, streaming panel, translate language chips) |
@@ -44,6 +45,7 @@ is needed for the full suite.
 | `scroll-check.mjs` | WebKit | wheel input scrolls the seamless engine, progress moves forward |
 | `deep-walk.mjs` | WebKit | scrolling deep into chapters and back, monotonic progress, no stalls |
 | `scroll-stability.mjs` | WebKit | long fast scroll from the middle of the book: windowing never resets the position to 0 |
+| `internal-links.mjs` | WebKit | cross-section links keep their target and navigate, the namespaced ids stay unique |
 | `position-persist.mjs` | WebKit | per-book position survives close/reopen |
 | `refactor-check.mjs` | WebKit + Chromium | engine switch, position carry-over, arrow-key paging, TOC jump |
 

@@ -31,10 +31,20 @@ export const createFlowMetrics = (sections: BookSection[]): FlowMetrics => {
   let acc = 0;
   for (const s of sections) {
     cum.push(acc);
-    acc += s?.size ?? 1;
+    // the same weighting foliate's SectionProgress uses: non-linear
+    // sections do not count towards the progress. Otherwise the seamless
+    // and the paginated engine would compute fractions in different spaces
+    // and an engine switch would land in a different chapter.
+    acc += s?.linear === "no" ? 0 : s?.size ?? 1;
   }
   const totalSize = acc || 1;
-  const sizeOf = (index: number) => sections[index]?.size ?? 1;
+  // a section with no weight (non-linear) still needs a size for the
+  // "within" computation: fall back to 1 so the division stays finite
+  const sizeOf = (index: number) => {
+    const s = sections[index];
+    if (!s || s.linear === "no") return 1;
+    return s.size ?? 1;
+  };
   const fractionOf = (index: number, within: number) =>
     (cum[index] + within * sizeOf(index)) / totalSize;
   const locate = (fraction: number) => {

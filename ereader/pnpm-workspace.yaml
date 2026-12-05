@@ -1,4 +1,14 @@
-onlyBuiltDependencies:
-  - "@parcel/watcher"
+allowBuilds:
+  "@parcel/watcher": true
+autoInstallPeers: false
+peerDependencyRules:
+  ignoreMissing:
+    - react
+    - react-dom
+    - prop-types
+    - "@babel/core"
+    - sass
+    - sass-embedded
+    - bulma
 patchedDependencies:
   foliate-js@0.0.0: patches/foliate-js@0.0.0.patch

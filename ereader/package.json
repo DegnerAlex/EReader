@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri",
     "test:e2e": "node tests/e2e/run-all.mjs"
   },
   "dependencies": {
@@ -19,12 +18,12 @@
     "@tauri-apps/plugin-store": "^2.5.1",
     "foliate-js": "github:johnfactotum/foliate-js",
     "preact": "^10.25.1",
+    "prop-types": "^15.8.1",
     "react-bulma-components": "^4.1.0",
     "react-icons": "^5.7.0"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.5",
-    "@tauri-apps/cli": "^2",
     "bulma": "^1.0.4",
     "sass-embedded": "^1.108.2",
     "typescript": "~6.0.3",

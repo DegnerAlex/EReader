@@ -137,6 +137,13 @@ The Android APK is built for every supported ABI (`aarch64`, `armv7`,
 make android-release
 ```
 
+Generated files are removed with:
+
+```sh
+make clean-build     # build output only
+make clean           # build output + node_modules
+```
+
 Releases are published with the GitHub CLI — the version comes from
 `ereader/src-tauri/tauri.conf.json`:
 
@@ -170,10 +177,10 @@ Notes:
 | [react-icons](https://react-icons.github.io/react-icons/) | icons (FontAwesome 6) |
 | [foliate-js](https://github.com/johnfactotum/foliate-js) | book parsing and the paginated reading engine (patched via pnpm) |
 | [@tauri-apps/api](https://v2.tauri.app/) | Tauri IPC and the official Tauri plugins (dialog, fs, store, opener, clipboard, scoped-storage) |
+| [prop-types](https://www.npmjs.com/package/prop-types) | runtime requirement of react-bulma-components (`react` itself is aliased to `preact/compat`) |
 | [sass-embedded](https://www.npmjs.com/package/sass-embedded) | SCSS compilation |
 | [vite](https://vitejs.dev/) + `@preact/preset-vite` | dev server / bundler |
 | [typescript](https://www.typescript.org/) | strict type checking |
-| [@tauri-apps/cli](https://v2.tauri.app/) | Tauri build tooling |
 | [playwright](https://playwright.dev/) | headless e2e test suite (WebKit + Chromium) |
 
 ### Rust (`src-tauri`)
@@ -183,4 +190,4 @@ Notes:
 | [tauri](https://v2.tauri.app/) 2 | app shell, window, IPC commands and official plugins (dialog, fs, store, opener, clipboard, scoped-storage) |
 | [llama-cpp-2](https://crates.io/crates/llama-cpp-2) | llama.cpp bindings for the on-device Gemma models (Vulkan feature on Linux and Android) |
 | [ureq](https://crates.io/crates/ureq) | blocking HTTPS client for the one-time model download (pure rustls, no OpenSSL) |
-| [serde](https://serde.rs/) / `serde_json` | IPC payloads and settings |
+| [serde](https://serde.rs/) | IPC payloads and settings |

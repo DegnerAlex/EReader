@@ -20,8 +20,14 @@
 export interface BookSection {
   id?: unknown;
   size?: number;
+  // "no" marks a non-linear section: it does not count towards the
+  // reading progress (the same rule foliate's SectionProgress uses)
+  linear?: string;
   load?: (this: { id?: unknown }) => Promise<string>;
   unload?: () => void;
+  // resolves a link target relative to THIS section (foliate provides it
+  // per section: `resolveHref: href => resolveURL(href, item.href)`)
+  resolveHref?: (href: string) => string;
 }
 
 export const buildSectionEl = async (
@@ -34,8 +40,27 @@ export const buildSectionEl = async (
   // section.load() returns a document URL with all resources
   // (css, images) rewritten to blob URLs
   const url = await load.call(section);
-  if (isCancelled()) return null;
-  const html = await (await fetch(url)).text();
+  // the load created the blob URL and cached the resources: they must be
+  // released on every path that does not insert the section, otherwise a
+  // cancelled or failed load leaks them for the whole session
+  const release = () => {
+    try {
+      section?.unload?.();
+    } catch {
+      // ignore unload errors
+    }
+  };
+  if (isCancelled()) {
+    release();
+    return null;
+  }
+  let html: string;
+  try {
+    html = await (await fetch(url)).text();
+  } catch (e) {
+    release();
+    throw e;
+  }
   const doc = new DOMParser().parseFromString(html, "text/html");
   // drop the section's own styling: styles of different sections would
   // clash in one document; our own reader typography applies instead
@@ -55,6 +80,7 @@ export const buildSectionEl = async (
   // namespace ids and rewrite internal links so cross-section
   // references keep working inside the merged document
   const prefix = `s${index}-`;
+  const sectionId = section?.id != null ? String(section.id) : null;
   doc.querySelectorAll("[id]").forEach((node) => {
     node.id = prefix + node.id;
   });
@@ -62,15 +88,35 @@ export const buildSectionEl = async (
     const href = node.getAttribute("href") ?? "";
     if (/^(https?:|mailto:|tel:)/i.test(href)) return;
     const hashIndex = href.indexOf("#");
-    if (hashIndex > 0) {
-      node.setAttribute("href", `#${prefix}${href.slice(hashIndex + 1)}`);
-    } else if (hashIndex === 0) {
-      node.setAttribute("href", `#${prefix}${href.slice(1)}`);
-    } else {
-      // link to another section file: resolve it on click
-      node.setAttribute("data-href", href);
-      node.setAttribute("href", "#");
+    const pathPart = hashIndex >= 0 ? href.slice(0, hashIndex) : href;
+    const frag = hashIndex >= 0 ? href.slice(hashIndex + 1) : null;
+    if (!pathPart) {
+      // fragment inside this very section: keep it local
+      node.setAttribute("href", `#${prefix}${frag ?? ""}`);
+      // the raw fragment is kept as well: fb2 marks its anchors with
+      // `data-foliate-id` instead of `id`, and those are not namespaced
+      if (frag) node.setAttribute("data-frag", frag);
+      return;
     }
+    // a link to another file: resolve it RELATIVE TO THIS SECTION.
+    // foliate exposes a per-section resolveHref (epub: resolveURL(href,
+    // item.href)); without it "ch2.xhtml" would later be resolved against
+    // the OPF root and point at the wrong file.
+    let resolved = pathPart;
+    try {
+      resolved = section?.resolveHref?.(pathPart) ?? pathPart;
+    } catch {
+      // keep the raw path; the click handler resolves it as a fallback
+    }
+    if (sectionId && resolved === sectionId) {
+      // points back at this section: handle it as a local fragment
+      node.setAttribute("href", `#${prefix}${frag ?? ""}`);
+      if (frag) node.setAttribute("data-frag", frag);
+      return;
+    }
+    // another section: resolve it on click
+    node.setAttribute("data-href", frag ? `${resolved}#${frag}` : resolved);
+    node.setAttribute("href", "#");
   });
   if (isCancelled()) return null;
   const el = document.createElement("div");

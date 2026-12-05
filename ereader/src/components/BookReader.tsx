@@ -111,6 +111,9 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     componentWillUnmount() {
         this._disposed = true;
         document.removeEventListener("keydown", this.onKey);
+        // stop a running generation: the backend would otherwise keep the
+        // model busy (CPU/RAM) and block the next request
+        if (this.state.aiResult?.loading) void cancelLlm();
     }
 
     private parseBook() {
@@ -182,7 +185,9 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         if (!sel) return;
         const seq = ++this.runSeq;
         this.lastSelection = sel;
-        if (this.state.aiResult?.loading) void cancelLlm();
+        // no explicit cancel here: llm_generate already supersedes a running
+        // request (the backend bumps its generation counter). An extra
+        // cancel could arrive after the new request started and kill it.
         const targetLang = lang ?? this.props.translateLang;
         this.setState({selection: null, aiResult: {action, text: "", loading: true, error: null}});
         void (async () => {

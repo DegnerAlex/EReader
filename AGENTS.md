@@ -112,6 +112,7 @@ owned by the host user.
 | Rust check | `docker compose run --rm --no-deps ereader cargo check` |
 | Android release | `make android-release` (models are not bundled; the picker downloads one on first start) |
 | Linux bundles | `make linux-release` (AppImage + deb + rpm), or `make appimage` / `make deb` / `make rpm` |
+| Clean build output | `make clean-build` (keeps `node_modules`), `make clean` (also removes it) |
 
 Notes:
 
@@ -374,9 +375,10 @@ pnpm exec playwright install chromium webkit   # once
 pnpm test:e2e
 ```
 
-- Tests: `nav-check`, `splash-check`, `mobile-toolbar`, `ai-selection`,
-  `model-picker`, `scroll-check`, `deep-walk`, `scroll-stability`,
-  `position-persist`, `refactor-check` (WebKit + Chromium).
+- Tests: `nav-check`, `sort-check`, `splash-check`, `mobile-toolbar`,
+  `ai-selection`, `model-picker`, `scroll-check`, `deep-walk`,
+  `scroll-stability`, `internal-links`, `position-persist`, `refactor-check`
+  (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - The harness stub `llm_generate` mimics `llm.rs`: it streams raw tokens
@@ -395,6 +397,10 @@ pnpm test:e2e
   numbers, so the first page is 0% and one page is ~0.2%.
 - When fixing a bug, add or adjust a test. The refactor test caught a real
   position-carry-over regression that manual checks missed.
+- `sort-check` covers the sort buttons (the list must follow the label
+  immediately — in preact `setState` does not update `this.state` until the
+  next render). `internal-links` covers the merged flow: cross-section links
+  keep their target, a click navigates, and the namespaced ids stay unique.
 
 ### Known test noise (not failures)
 
@@ -437,15 +443,15 @@ pnpm test:e2e
 - `src-tauri/gen/android/` is committed and **hand-patched**:
   - release signing in `app/build.gradle.kts` reads
     `src-tauri/keystore.properties`;
-  - launcher icons are custom. `app-icon.png` is the **square** 1024×1024
-    render of `src-tauri/icons/icon.svg` (artwork centered at ~56% with
-    margins) — do NOT rasterize `public/icon.svg` (400×320, 5:4) as the
-    source, it has almost no horizontal padding and crops the art. Regenerate
-    with `cargo tauri icon src-tauri/icons/app-icon.png` (rewrites the
-    mipmap PNGs in place). Note: the Android `ic_launcher_foreground` is
-    derived from the **trimmed** artwork, so it fills the mask-overflow
-    canvas regardless of the source padding — the launcher masks only the
-    central ~66%, so the foreground still needs an art-size fix there.
+  - launcher icons are custom. The source is `src-tauri/icons/icon.svg` —
+    the **square** 400×400 SVG (artwork centered at ~56% with margins);
+    `cargo tauri icon` takes it directly (`make icons`, which rewrites the
+    mipmap PNGs in place). Do NOT use `public/icon.svg` (400×320, 5:4) as the
+    source — it has almost no horizontal padding and crops the art. Note:
+    the Android `ic_launcher_foreground` is derived from the **trimmed**
+    artwork, so it fills the mask-overflow canvas regardless of the source
+    padding — the launcher masks only the central ~66%, so the foreground
+    still needs an art-size fix there.
   - `MainActivity.kt` applies edge-to-edge system-bar insets and forwards the
     hardware back button to `window.__androidBackHandler`.
 - `make android-init` regenerates the project and would discard these patches.
@@ -486,6 +492,22 @@ pnpm test:e2e
 - Requires the GitHub CLI (`gh`) with a logged-in account and push rights on
   the `origin` remote.
 
+### Clean
+
+- `make clean-build` removes the build output only: `src-tauri/target`, the
+  gradle caches and the generated `gen/android` files (the tauri build script
+  writes `tauri.settings.gradle`, `app/tauri.build.gradle.kts`,
+  `app/tauri.properties` and `app/proguard-tauri.pro` on every build), plus
+  `dist`, the Playwright artifacts and the stray log files.
+- `make clean` does the same and removes `node_modules` as well. Restore them
+  with `docker compose run --rm --no-deps frontend sh -c "cd /srv && pnpm install"`.
+- The removal runs **inside the container as root**: the build output is
+  written by the container, so a host-side `rm` fails with "Permission
+  denied" on the root-owned files.
+- **Never** delete `src-tauri/keystore.jks` / `keystore.properties` (the
+  release signing keys) or the committed `gen/android` project — `make
+  android-init` would regenerate it and discard the hand-patched bits.
+
 ---
 
 ## 11. Gotchas and known issues
@@ -493,11 +515,24 @@ pnpm test:e2e
 - **Search in the selection menu:** the opener plugin requires a URL opener
   on the host; the dev image ships `xdg-utils` and the compose service mounts
   the host runtime dir + session bus (`DBUS_SESSION_BUS_ADDRESS`), so URLs
-  open in the HOST's default browser from inside the container. `llm_generate` raises the cancel flag when a
-  generation is running; `run_generate` then waits (bounded 10 s) and takes
-  the busy slot with a `compare_exchange` guarded by a Drop guard, so a panic
-  can never leave `busy=true` and block all future requests. The prompt is
-  decoded in 256-token chunks so cancel is noticed within one chunk.
+  open in the HOST's default browser from inside the container. `llm_generate`
+  bumps the generation counter when a generation is running; `run_generate`
+  then waits (bounded 10 s) and takes the busy slot with a `compare_exchange`
+  guarded by a Drop guard, so a panic can never leave `busy=true` and block
+  all future requests. The prompt is decoded in 256-token chunks so cancel is
+  noticed within one chunk.
+- **LLM cancellation is generation-based, not a flag:** `LlmState::generation`
+  is a counter, not a boolean. A request snapshots it (`generation` in
+  `run_generate`) and is cancelled when the counter moved since. `llm_cancel`
+  bumps the counter; `llm_generate` bumps it *before* taking its own
+  snapshot, so a new request supersedes the running one without cancelling
+  itself. The frontend must NOT send an extra `llm_cancel` before starting a
+  replacement — the backend already does it, and a late cancel would kill the
+  new request.
+- **The release profile uses `panic = "unwind"`, not `"abort"`:** the
+  llama.cpp bindings can panic. `run_generate` catches them with
+  `catch_unwind` and always sends a terminal `Error` event; with
+  `panic = "abort"` the catch would be useless and the app would die.
 - **LLM prompt uses the GGUF chat template:** Gemma 2/3 have no thinking
   mode, so there is no think-block prefill. llama.cpp's legacy Gemma handler
   merges the system message into the first user turn and does not emit BOS;
@@ -510,6 +545,10 @@ pnpm test:e2e
   `llm_status` polls progress (`downloadModel`, `downloadProgress`, and the
   per-model `downloaded` flag). Downloads are serialized; a second request
   waits for the running one. Never delete `settings.json` to reset this.
+  The download is validated against `ModelKind::size_bytes()`, not only
+  against the `Content-Length` header: a chunked response would otherwise
+  accept a truncated file and rename it to the final path, and the broken
+  model would never be re-downloaded.
 - **LLM channel ordering:** Tauri `Channel` queues any message whose index
   does not arrive in exact 0..n order; the test stub therefore keeps a
   per-channel sequence counter, not a global one.
@@ -524,13 +563,35 @@ pnpm test:e2e
   `min-height: 0` or long answers overflow instead of scrolling.
 
 - **Paginator position carry-over:** see §4. `init()` overwrites the fraction;
-  snapshot before calling it.
-- **Paginator teardown:** the `documentElement` exception is noise after the
-  view is removed. Do not chase it as a pagination bug.
+  snapshot before calling it. A saved CFI is authoritative — do not follow it
+  with a `goToFraction`, the fraction is only page-level and would undo the
+  exact restore.
+- **Paginator teardown:** call `view.close()` (not only `view.remove()`):
+  `close()` destroys the renderer, `remove()` leaves its observer and media
+  listeners alive in the detached shadow root. The `documentElement`
+  exception after the view is removed is noise — do not chase it as a
+  pagination bug.
+- **Fixed-layout spreads have two iframes:** foliate emits a `load` event per
+  frame and the frames are siblings, so their events do not bubble into each
+  other. Every loaded frame needs its own wheel/click/selection listeners.
 - **Paginator readiness:** `renderer.pages`/`renderer.page` can throw before
   the view is ready; guards must wrap them in `try/catch`.
 - **Engine switch:** `initialFraction` is read only at mount. To switch
   engines, unmount and mount; do not try to mutate the current engine's mode.
+- **Preact `setState` is asynchronous:** `this.state` is only refreshed by the
+  next render, `setState` writes `_nextState`. Never read `this.state` right
+  after a `setState` and act on it — pass the new values explicitly (see
+  `applySorting` in `App.tsx`).
+- **Merged-flow ids are namespaced per section** (`s<index>-<id>`), and a
+  cross-section link keeps its target in `data-href` (resolved relative to
+  the section it lives in, via the per-section `resolveHref`). A link that
+  only carries a fragment must point at an existing id; a TOC jump must clear
+  the flow itself (`flow.replaceChildren()`), not just the container.
+- **The seamless fraction space matches foliate's:** sections with
+  `linear === "no"` do not count towards the progress. `flow-metrics.ts`
+  weights them the same way `SectionProgress` does, otherwise the two
+  engines compute fractions in different spaces and an engine switch lands
+  in a different chapter.
 - **Seamless flow:** never append above without compensation, never prepend
   below, never prune without subtracting the removed height. A single wrong
   write causes a visible jump. Two subtleties that caused real bugs:
@@ -551,7 +612,13 @@ pnpm test:e2e
   even though PDF is unsupported, because the dependency is shared.
 - **Ports:** 1420 (Tauri/Vite config) vs 1422 (frontend compose service).
 - **Root ownership:** files created by container builds may be root-owned; use
-  `--user root` consistently for build/typecheck commands.
+  `--user root` consistently for build/typecheck commands. `make clean` /
+  `make clean-build` therefore delete through the container, not from the host.
+- **pnpm 11+ renamed the build-script allowlist:** `onlyBuiltDependencies` in
+  `ereader/pnpm-workspace.yaml` is silently ignored since pnpm 11 — the new
+  key is `allowBuilds` (a map of package → boolean). Without it,
+  `pnpm install` fails with `ERR_PNPM_IGNORED_BUILDS` (exit code 1) because
+  `@parcel/watcher` is not approved to run its install script.
 - **No commits of:** `node_modules`, `dist`, `target`, test artifacts,
   keystore files, `settings.json`.
 

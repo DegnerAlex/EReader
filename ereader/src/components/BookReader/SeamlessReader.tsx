@@ -127,16 +127,37 @@ export class SeamlessReader
     flow.className = "book-flow";
     flow.style.fontSize = `${16 * this.props.textScale}px`;
     flow.style.lineHeight = String(this.props.lineHeight);
-    flow.style.background = this.props.readingBackground;
+    // the preset may be a theme token; resolve it to a concrete color
+    // (the tokens do not cross into the paginator's iframes)
+    const background = resolveBackground(this.props.readingBackground);
+    flow.style.background = background;
     this.flow = flow;
     // paint the container too: the preset must cover the whole reading
     // area from the very first render, not only after a control change
-    container.style.background = this.props.readingBackground;
+    container.style.background = background;
     container.append(flow);
 
     const disposers: Array<() => void> = [];
     const loaded: number[] = [];
     const rendered = this.rendered;
+
+    // release the resources of a section that left the DOM (pruned above
+    // or unmounted): foliate keeps the blob URL and the referenced
+    // resources alive until unload() is called
+    const releaseSectionResources = (index: number) => {
+      try {
+        sections[index]?.unload?.();
+      } catch {
+        // ignore unload errors
+      }
+    };
+    // same, but also drops the section from the loaded list
+    const releaseSection = (index: number) => {
+      const at = loaded.indexOf(index);
+      if (at < 0) return;
+      loaded.splice(at, 1);
+      releaseSectionResources(index);
+    };
 
     // rect-based positions, consistent with scrollTop at any text scale
     const contentTop = (el: HTMLElement) =>
@@ -148,8 +169,13 @@ export class SeamlessReader
     // or prepended above (one exact scrollTop adjustment). Far-above
     // sections are pruned with an exact subtraction.
     let fillChain: Promise<void> = Promise.resolve();
-    const queued = new Set<number>();
-    const insertResolvers = new Map<number, (el: HTMLElement | null) => void>();
+    // a section that is currently being loaded: the promise is shared, so a
+    // second request for the same section waits for the first one instead of
+    // starting a duplicate load
+    const pending = new Map<number, Promise<HTMLElement | null>>();
+    // bumped on every reset (TOC jump): loads started before the reset must
+    // not insert their section into the freshly rebuilt DOM
+    let fillEpoch = 0;
     // our own scrollTop writes fire scroll events; re-entering the
     // scroll logic on them desynced the window
     let lastSelfWrite = 0;
@@ -168,26 +194,39 @@ export class SeamlessReader
     const ensureSection = (index: number): Promise<HTMLElement | null> => {
       const existing = rendered.get(index);
       if (existing) return Promise.resolve(existing);
-      if (index < 0 || index >= sections.length || queued.has(index)) {
+      if (index < 0 || index >= sections.length) {
         return Promise.resolve(null);
       }
-      queued.add(index);
+      const already = pending.get(index);
+      if (already) return already;
+      const epoch = fillEpoch;
+      // the resolver is captured, not looked up by index later: a jump
+      // clears the pending map, and a stale load must not resolve the
+      // promise of the request that replaced it
+      let resolveIt: (el: HTMLElement | null) => void = () => {};
       const promise = new Promise<HTMLElement | null>((resolve) => {
-        insertResolvers.set(index, resolve);
+        resolveIt = resolve;
       });
+      pending.set(index, promise);
       fillChain = fillChain
         .then(() => (isCancelled() ? null : buildSection(index)))
         .then((el) => {
-          if (isCancelled() || !el) {
-            insertResolvers.get(index)?.(null);
-            insertResolvers.delete(index);
-            queued.delete(index);
+          if (pending.get(index) === promise) pending.delete(index);
+          if (isCancelled() || epoch !== fillEpoch) {
+            // the section was loaded but must not be inserted (the DOM was
+            // reset in the meantime): release its resources again
+            if (el) releaseSectionResources(index);
+            resolveIt(null);
+            return;
+          }
+          if (!el) {
+            resolveIt(null);
             return;
           }
           if (rendered.has(index)) {
-            insertResolvers.get(index)?.(rendered.get(index) as HTMLElement);
-            insertResolvers.delete(index);
-            queued.delete(index);
+            // loaded twice: release the duplicate reference
+            releaseSectionResources(index);
+            resolveIt(rendered.get(index) as HTMLElement);
             return;
           }
           // DOM position: right before the next higher rendered section
@@ -206,7 +245,6 @@ export class SeamlessReader
           if (next) flow.insertBefore(el, next[1]);
           else flow.append(el);
           rendered.set(index, el);
-          queued.delete(index);
           loaded.push(index);
           if (this.range.first < 0 || index < this.range.first) {
             this.range.first = index;
@@ -216,14 +254,12 @@ export class SeamlessReader
             container.scrollTop += el.offsetHeight;
             noteSelfWrite();
           }
-          insertResolvers.get(index)?.(el);
-          insertResolvers.delete(index);
+          resolveIt(el);
         })
         .catch((e) => {
           console.error(`seamless: section ${index} failed`, e);
-          insertResolvers.get(index)?.(null);
-          insertResolvers.delete(index);
-          queued.delete(index);
+          if (pending.get(index) === promise) pending.delete(index);
+          resolveIt(null);
         });
       return promise;
     };
@@ -272,11 +308,16 @@ export class SeamlessReader
         // subtracting from the clamped value underflows to 0 — which dumped
         // the reader back to the start of the book
         const st = container.scrollTop;
+        const pruned = this.range.first;
         el.remove();
-        rendered.delete(this.range.first);
+        rendered.delete(pruned);
         this.range.first += 1;
         container.scrollTop = Math.max(0, st - h);
         noteSelfWrite();
+        // release the blob resources of the pruned section: the DOM window
+        // is bounded, but the loader cache was not, so every visited
+        // section stayed in memory for the whole session
+        releaseSection(pruned);
       }
     };
 
@@ -403,9 +444,17 @@ export class SeamlessReader
         return;
       }
       if (href.startsWith("#")) {
-        container
-          .querySelector(`[id="${CSS.escape(href.slice(1))}"]`)
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        // the ids are namespaced per section (`s<index>-<id>`); fb2 marks
+        // its anchors with `data-foliate-id` instead, which stays raw
+        const raw = link.getAttribute("data-frag");
+        const target =
+          container.querySelector(`[id="${CSS.escape(href.slice(1))}"]`) ??
+          (raw
+            ? container.querySelector(
+                `[data-foliate-id="${CSS.escape(raw)}"]`,
+              )
+            : null);
+        target?.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     };
     container.addEventListener("click", onClick);
@@ -514,8 +563,16 @@ export class SeamlessReader
     this.jumpAction = (index: number, frag: string | null) => {
       this.rendered.clear();
       this.range = { first: -1, last: -1 };
-      queued.clear();
-      container.replaceChildren(flow);
+      // invalidate the loads that are still running: they must not insert
+      // their section into the rebuilt DOM, and their promises must not
+      // resolve the request that replaces them
+      fillEpoch += 1;
+      pending.clear();
+      // the sections that were rendered are gone from the DOM now
+      for (const loadedIndex of [...loaded]) releaseSection(loadedIndex);
+      // clear the flow itself: the sections are its children, so
+      // replaceChildren(flow) on the container would keep them
+      flow.replaceChildren();
       void ensureSection(index)
         .then((wrapper) => {
           if (!wrapper || isCancelled()) return null;
@@ -556,17 +613,12 @@ export class SeamlessReader
     this.cleanup = () => {
       disposers.forEach((fn) => fn());
       this.rendered = new Map();
-      queued.clear();
-      for (const resolve of insertResolvers.values()) resolve(null);
-      insertResolvers.clear();
+      // invalidate the running loads: they must not insert into the DOM
+      // that is about to go away (their promises resolve with null)
+      fillEpoch += 1;
+      pending.clear();
       // free the blob resources of the loaded sections
-      for (const index of loaded) {
-        try {
-          sections[index]?.unload?.();
-        } catch {
-          // ignore unload errors
-        }
-      }
+      for (const index of [...loaded]) releaseSection(index);
       container.replaceChildren();
     };
   }
@@ -621,11 +673,11 @@ export class SeamlessReader
     container?.scrollBy({ top: dir * container.clientHeight * 0.9 });
   };
 
-  // TOC / bookmark navigation
+  // TOC / bookmark / internal-link navigation
   goTo = (href: string) => {
     void (async () => {
       try {
-        // map the TOC href to a section index via splitTOCHref (fast path),
+        // map the href to a section index via splitTOCHref (fast path),
         // falling back to resolveHref
         let index: number | null = null;
         let frag: string | null = null;
@@ -641,6 +693,12 @@ export class SeamlessReader
         if (index == null) {
           const resolved = await this.props.book.resolveHref(href);
           index = (resolved?.index as number | undefined) ?? null;
+          // resolveHref returns an anchor function, not the raw fragment:
+          // recover it from the href itself so the target can be scrolled to
+          if (index != null && frag == null) {
+            const hash = href.indexOf("#");
+            if (hash >= 0 && hash < href.length - 1) frag = href.slice(hash + 1);
+          }
         }
         if (index == null) return;
         this.jumpAction?.(index, frag);

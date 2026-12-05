@@ -26,7 +26,7 @@
 //! offload fails (missing/broken Vulkan driver), the load is retried on CPU.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -218,16 +218,22 @@ pub struct LlmStatus {
 /// llama.cpp is a process-global C library: keep one backend + model in a
 /// mutex and never share raw pointers across threads. A fresh context is
 /// created per generation, which resets the KV cache for free.
+#[derive(Default)]
 struct EngineSlot {
-    backend: Option<LlamaBackend>,
+    // the model must be released BEFORE the backend: the fields would be
+    // dropped in declaration order, and llama_backend_free() while the
+    // model is still alive is the wrong teardown order
     model: Option<LlamaModel>,
+    backend: Option<LlamaBackend>,
     kind: Option<ModelKind>,
     gpu: bool,
 }
 
-impl Default for EngineSlot {
-    fn default() -> Self {
-        Self { backend: None, model: None, kind: None, gpu: false }
+impl Drop for EngineSlot {
+    fn drop(&mut self) {
+        // explicit order: model first, then backend
+        self.model = None;
+        self.backend = None;
     }
 }
 
@@ -258,7 +264,13 @@ pub struct LlmState {
     slot: Mutex<EngineSlot>,
     info: Mutex<EngineInfo>,
     busy: AtomicBool,
-    cancel: AtomicBool,
+    // Cancellation is tracked with a generation counter instead of a
+    // single flag: every request takes a snapshot of the counter, and a
+    // cancel bumps it. A request is cancelled when the counter moved
+    // since its snapshot — so a cancel aimed at an older request can
+    // never kill a newer one, and a request that starts after the cancel
+    // is not affected by it.
+    generation: AtomicU64,
     // at most one model download at a time; the second request waits
     download: Mutex<Option<DownloadState>>,
 }
@@ -269,7 +281,7 @@ impl Default for LlmState {
             slot: Mutex::new(EngineSlot::default()),
             info: Mutex::new(EngineInfo::default()),
             busy: AtomicBool::new(false),
-            cancel: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
             download: Mutex::new(None),
         }
     }
@@ -312,38 +324,55 @@ fn download_model(
     let response = ureq::get(kind.url())
         .call()
         .map_err(|e| format!("model download failed: {e}"))?;
-    let total = response
+    // the expected size is known from the model registry: a response
+    // without Content-Length (chunked) must still be checked against it,
+    // otherwise a truncated file would be renamed to the final path and
+    // never re-downloaded
+    let expected = kind.size_bytes();
+    let reported = response
         .header("content-length")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
+    let total = if reported > 0 { reported } else { expected };
     let mut reader = response.into_reader();
 
     let mut file = std::fs::File::create(&part).map_err(|e| format!("cannot create file: {e}"))?;
     let mut chunk = vec![0u8; 256 * 1024];
     let mut written: u64 = 0;
     let mut last_report: u64 = 0;
-    loop {
-        let n = reader
-            .read(&mut chunk)
-            .map_err(|e| format!("download interrupted: {e}"))?;
-        if n == 0 {
-            break;
+    let download = (|| -> Result<(), String> {
+        loop {
+            let n = reader
+                .read(&mut chunk)
+                .map_err(|e| format!("download interrupted: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&chunk[..n]).map_err(|e| format!("write failed: {e}"))?;
+            written += u64::try_from(n).unwrap_or(0);
+            // report roughly every 2% (or 8 MB) instead of every chunk
+            let step = if total > 0 { (total / 50).max(1) } else { 8 * 1024 * 1024 };
+            if written - last_report >= step {
+                last_report = written;
+                let progress = if total > 0 { written as f32 / total as f32 } else { 0.0 };
+                emit(LlmEvent::Status { phase: "download".into(), progress: Some(progress) });
+            }
         }
-        file.write_all(&chunk[..n]).map_err(|e| format!("write failed: {e}"))?;
-        written += u64::try_from(n).unwrap_or(0);
-        // report roughly every 2% (or 8 MB) instead of every chunk
-        let step = if total > 0 { (total / 50).max(1) } else { 8 * 1024 * 1024 };
-        if written - last_report >= step {
-            last_report = written;
-            let progress = if total > 0 { written as f32 / total as f32 } else { 0.0 };
-            emit(LlmEvent::Status { phase: "download".into(), progress: Some(progress) });
+        file.flush().ok();
+        if total > 0 && written != total {
+            return Err(format!("incomplete download ({written} of {total} bytes)"));
         }
+        Ok(())
+    })();
+    if let Err(message) = download {
+        // do not leave a multi-GB partial file behind
+        let _ = std::fs::remove_file(&part);
+        return Err(message);
     }
-    file.flush().ok();
-    if total > 0 && written != total {
-        return Err(format!("incomplete download ({written} of {total} bytes)"));
+    if let Err(e) = std::fs::rename(&part, path) {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("cannot finalize model: {e}"));
     }
-    std::fs::rename(&part, path).map_err(|e| format!("cannot finalize model: {e}"))?;
     emit(LlmEvent::Status { phase: "downloaded".into(), progress: Some(1.0) });
     Ok(())
 }
@@ -351,10 +380,14 @@ fn download_model(
 /// Make sure the selected model file exists, downloading it if needed.
 /// Downloads are serialized: a second request for a different model waits
 /// for the running one, mirroring its progress into its own event stream.
+///
+/// `is_cancelled` aborts the wait: without it a cancelled request would
+/// keep the generation slot occupied for the whole download.
 fn ensure_model_available(
     app: &AppHandle,
     kind: ModelKind,
     emit: &dyn Fn(LlmEvent),
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let path = model_location(app, kind)?;
     if path.is_file() {
@@ -366,6 +399,9 @@ fn ensure_model_available(
     loop {
         if path.is_file() {
             return Ok(());
+        }
+        if is_cancelled() {
+            return Err("cancelled".into());
         }
         let claimed = {
             let mut download = st.download.lock().unwrap_or_else(|e| e.into_inner());
@@ -381,13 +417,13 @@ fn ensure_model_available(
             let _guard = DownloadGuard(&st.download);
             // keep the polling snapshot in sync with the streamed events
             let result = download_model(&path, kind, &|ev: LlmEvent| {
-                if let LlmEvent::Status { phase, progress } = &ev {
-                    if phase == "download" {
-                        if let Some(state) =
-                            st.download.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
-                        {
-                            state.progress = *progress;
-                        }
+                if let LlmEvent::Status { phase, progress } = &ev
+                    && phase == "download"
+                {
+                    let mut download =
+                        st.download.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(state) = download.as_mut() {
+                        state.progress = *progress;
                     }
                 }
                 emit(ev);
@@ -548,7 +584,7 @@ fn generate(
     action: LlmAction,
     text: String,
     lang: &str,
-    cancel: &AtomicBool,
+    is_cancelled: &dyn Fn() -> bool,
     channel: &Channel<LlmEvent>,
 ) -> Result<String, String> {
     let model = slot
@@ -587,7 +623,7 @@ fn generate(
     let mut batch = LlamaBatch::new(CHUNK, 1);
     let mut processed = 0usize;
     while processed < tokens.len() {
-        if cancel.load(Ordering::Relaxed) {
+        if is_cancelled() {
             return Err("cancelled".into());
         }
         let end = (processed + CHUNK).min(tokens.len());
@@ -613,7 +649,7 @@ fn generate(
     let mut produced: i32 = 0;
 
     loop {
-        if cancel.load(Ordering::Relaxed) {
+        if is_cancelled() {
             return Err("cancelled".into());
         }
         if produced >= MAX_NEW_TOKENS {
@@ -654,11 +690,12 @@ fn run_generate(
     text: String,
     lang: String,
     channel: Channel<LlmEvent>,
+    generation: u64,
 ) {
     let st = state(&app);
-    // Cancel-and-replace: llm_generate has already raised the cancel flag,
-    // so wait (bounded) for the previous loop to wind down, then take the
-    // slot atomically — two waiting tasks can never both pass.
+    // Cancel-and-replace: llm_generate has already bumped the generation
+    // counter, so wait (bounded) for the previous loop to wind down, then
+    // take the slot atomically — two waiting tasks can never both pass.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let _guard = loop {
         match st
@@ -667,6 +704,13 @@ fn run_generate(
         {
             Ok(_) => break BusyGuard(&st.busy),
             Err(_) => {
+                // the request was cancelled while it waited for the slot
+                if st.generation.load(Ordering::SeqCst) != generation {
+                    channel
+                        .send(LlmEvent::Error { message: "cancelled".into() })
+                        .ok();
+                    return;
+                }
                 if std::time::Instant::now() >= deadline {
                     channel
                         .send(LlmEvent::Error { message: "a generation is already running".into() })
@@ -677,35 +721,46 @@ fn run_generate(
             }
         }
     };
-    st.cancel.store(false, Ordering::SeqCst);
 
-    let result = (|| -> Result<String, String> {
-        let path = model_location(&app, kind)?;
-        ensure_model_available(&app, kind, &|ev: LlmEvent| {
-            channel.send(ev).ok();
-        })?;
+    // cancelled when a newer request (or an explicit cancel) bumped the
+    // counter after this one took its snapshot
+    let is_cancelled = || st.generation.load(Ordering::SeqCst) != generation;
 
-        let st = state(&app);
-        {
-            // the previous model (if any) is unloaded by ensure_loaded
-            let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
-            info.ready_model = None;
-            info.error = None;
-        }
-        let mut slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
-        {
-            let mut emit = |ev: LlmEvent| {
+    // the llama.cpp bindings can panic (the code below assumes they might).
+    // A panic must not leave the frontend waiting for an answer forever, so
+    // the generation runs inside catch_unwind and always ends with a
+    // terminal event. This requires unwinding panics — see the release
+    // profile in Cargo.toml (panic = "unwind").
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        (|| -> Result<String, String> {
+            let path = model_location(&app, kind)?;
+            ensure_model_available(&app, kind, &|ev: LlmEvent| {
                 channel.send(ev).ok();
-            };
-            ensure_loaded(&mut slot, kind, path, &mut emit)?;
-        }
-        {
-            let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
-            info.ready_model = Some(kind);
-            info.gpu = slot.gpu;
-        }
-        generate(&mut slot, action, text, &lang, &st.cancel, &channel)
-    })();
+            }, &is_cancelled)?;
+
+            let st = state(&app);
+            {
+                // the previous model (if any) is unloaded by ensure_loaded
+                let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
+                info.ready_model = None;
+                info.error = None;
+            }
+            let mut slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
+            {
+                let mut emit = |ev: LlmEvent| {
+                    channel.send(ev).ok();
+                };
+                ensure_loaded(&mut slot, kind, path, &mut emit)?;
+            }
+            {
+                let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
+                info.ready_model = Some(kind);
+                info.gpu = slot.gpu;
+            }
+            generate(&mut slot, action, text, &lang, &is_cancelled, &channel)
+        })()
+    }))
+    .unwrap_or_else(|_| Err("the model engine crashed".into()));
 
     let st = state(&app);
     match result {
@@ -755,7 +810,9 @@ pub fn llm_status(app: AppHandle) -> LlmStatus {
 #[tauri::command]
 pub fn llm_cancel(app: AppHandle) {
     let st = state(&app);
-    st.cancel.store(true, Ordering::Relaxed);
+    // bump the generation counter: every request that took its snapshot
+    // before this point is cancelled, newer ones are not affected
+    st.generation.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Start downloading a model in the background. The picker polls
@@ -767,9 +824,25 @@ pub fn llm_prepare(app: AppHandle, model: String) -> Result<(), String> {
     state(&app).info.lock().unwrap_or_else(|e| e.into_inner()).error = None;
     let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _ = ensure_model_available(&task_app, kind, &|ev: LlmEvent| {
-            let _ = task_app.emit("llm-event", ev);
-        });
+        // a background download is not tied to a generation: it runs to
+        // completion even if the user cancels
+        let never = || false;
+        if let Err(message) = ensure_model_available(
+            &task_app,
+            kind,
+            &|ev: LlmEvent| {
+                let _ = task_app.emit("llm-event", ev);
+            },
+            &never,
+        ) {
+            // ensure_model_available records the download errors itself,
+            // but not the ones raised before it (e.g. the app data dir
+            // could not be resolved): record them here too, otherwise
+            // the picker would show no error at all
+            if message != "cancelled" {
+                set_error(&state(&task_app), message);
+            }
+        }
     });
     Ok(())
 }
@@ -793,10 +866,14 @@ pub async fn llm_generate(
     if text.trim().is_empty() {
         return Err("nothing selected".into());
     }
+    // a new request supersedes the running one: bump the counter FIRST so
+    // the running loop sees a different value and winds down, then take
+    // the new value as this request's own snapshot (taking it before the
+    // bump would make the new request cancel itself)
     if st.busy.load(Ordering::SeqCst) {
-        // ask the running loop to wind down; run_generate waits for it
-        st.cancel.store(true, Ordering::SeqCst);
+        st.generation.fetch_add(1, Ordering::SeqCst);
     }
+    let generation = st.generation.load(Ordering::SeqCst);
     // only used by the translate action; keep it short and printable
     let lang = target_lang
         .as_deref()
@@ -811,7 +888,7 @@ pub async fn llm_generate(
         text
     };
     tauri::async_runtime::spawn_blocking(move || {
-        run_generate(app, model, kind, text, lang, on_token)
+        run_generate(app, model, kind, text, lang, on_token, generation)
     });
     Ok(())
 }
@@ -844,7 +921,7 @@ mod tests {
         let mut emit = |_| {};
         ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit).expect("model load");
         eprintln!("gpu offload: {}", slot.gpu);
-        let cancel = AtomicBool::new(false);
+        let never_cancelled = || false;
         let channel = Channel::<LlmEvent>::new(|_| Ok(()));
         let text = generate(
             &mut slot,
@@ -853,11 +930,65 @@ mod tests {
              the house had grown wide and brown."
                 .into(),
             &lang,
-            &cancel,
+            &never_cancelled,
             &channel,
         )
         .expect("generation");
         eprintln!("generated: {text}");
         assert!(!text.trim().is_empty());
+    }
+
+    /// The generation counter must cancel the requests that started before
+    /// the bump, and leave the newer ones alone.
+    #[test]
+    fn generation_counter_cancels_only_older_requests() {
+        let st = LlmState::default();
+
+        // a request that takes its snapshot
+        let first = st.generation.load(Ordering::SeqCst);
+        let is_cancelled = |snapshot: u64| st.generation.load(Ordering::SeqCst) != snapshot;
+        assert!(!is_cancelled(first));
+
+        // llm_cancel bumps the counter: the running request is cancelled
+        st.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(is_cancelled(first));
+
+        // a request started after the cancel takes the new snapshot and is
+        // not cancelled by the same cancel
+        let second = st.generation.load(Ordering::SeqCst);
+        assert!(!is_cancelled(second));
+
+        // a later cancel does cancel it
+        st.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(is_cancelled(second));
+    }
+
+    /// A replacement request must supersede the running one without
+    /// cancelling itself: the counter is bumped BEFORE the snapshot.
+    #[test]
+    fn replacement_request_does_not_cancel_itself() {
+        let st = LlmState::default();
+
+        // the running request
+        let running = st.generation.load(Ordering::SeqCst);
+
+        // a replacement: bump first, then snapshot (llm_generate)
+        st.generation.fetch_add(1, Ordering::SeqCst);
+        let replacement = st.generation.load(Ordering::SeqCst);
+
+        let is_cancelled = |snapshot: u64| st.generation.load(Ordering::SeqCst) != snapshot;
+        assert!(is_cancelled(running), "the running request must be cancelled");
+        assert!(!is_cancelled(replacement), "the replacement must survive");
+    }
+
+    /// The download size check must not rely on the Content-Length header:
+    /// the expected size is known from the model registry.
+    #[test]
+    fn model_sizes_are_known() {
+        for kind in ModelKind::ALL {
+            assert!(kind.size_bytes() > 0);
+        }
+        // the two models differ, so a wrong file cannot pass the check
+        assert_ne!(ModelKind::Gemma3_1B.size_bytes(), ModelKind::Gemma2_2B.size_bytes());
     }
 }

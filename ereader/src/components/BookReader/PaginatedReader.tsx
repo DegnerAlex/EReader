@@ -89,7 +89,7 @@ export class PaginatedReader
 
     const view = document.createElement("foliate-view");
     this.view = view;
-    container.style.background = this.props.readingBackground;
+    container.style.background = resolveBackground(this.props.readingBackground);
     container.append(view);
 
     const onRelocateListener = (e: Event) => {
@@ -104,6 +104,12 @@ export class PaginatedReader
     // wheel → page turns. The book content lives in the paginator's
     // internal iframe, so the listener goes on each loaded document;
     // deltas are accumulated so a single notch turns exactly one page.
+    //
+    // fixed-layout books render a two-page spread: foliate emits a `load`
+    // event per frame, and the frames are sibling iframes whose events do
+    // not bubble into each other. Every loaded frame therefore keeps its
+    // own window here instead of replacing the previous one.
+    const docWindows = new Set<Window>();
     let docWindow: Window | null = null;
     let wheelAcc = 0;
     let wheelCooldown = 0;
@@ -134,9 +140,9 @@ export class PaginatedReader
     // selection reporting and the native context menu inside the iframe:
     // selection rects live in the iframe viewport and are translated into
     // main-document coordinates by the frame's offset
-    const reportIframeSelection = () => {
+    const reportIframeSelection = (win: Window | null = docWindow) => {
       const report = this.props.onSelection;
-      const doc = docWindow?.document;
+      const doc = win?.document;
       if (!report || !doc) return;
       const sel = doc.getSelection();
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -145,7 +151,7 @@ export class PaginatedReader
       }
       const text = sel.toString();
       const rect = sel.getRangeAt(0).getBoundingClientRect();
-      const frame = docWindow?.frameElement as HTMLElement | null;
+      const frame = win?.frameElement as HTMLElement | null;
       const offset = frame?.getBoundingClientRect();
       const left = rect.left + (offset?.left ?? 0);
       const top = rect.top + (offset?.top ?? 0);
@@ -168,9 +174,9 @@ export class PaginatedReader
     const disposersFrame: Array<() => void> = [];
 
     // click / long-press on a word → the sentence that contains it
-    const selectIframeSentence = (e: MouseEvent) => {
+    const selectIframeSentence = (e: MouseEvent, win: Window | null = docWindow) => {
       if (this.props.selectionMenuOpen || this.props.overlayOpen) return;
-      const doc = docWindow?.document;
+      const doc = win?.document;
       if (!doc) return;
       const sel = doc.getSelection();
       if (!sel || !sel.isCollapsed) return;
@@ -186,44 +192,54 @@ export class PaginatedReader
     };
 
     const attachDocListeners = (win: Window | null) => {
-      win?.addEventListener("pointerup", reportIframeSelection);
-      win?.addEventListener("keyup", reportIframeSelection);
-      win?.addEventListener("contextmenu", onIframeContextMenu);
-      win?.addEventListener("click", onIframeClick);
-      if (win) {
-        disposersFrame.push(
-          attachLongPress(win, () => docWindow?.document ?? null, (sentence) => {
-            if (this.props.selectionMenuOpen) return;
-            const doc = docWindow?.document;
-            const sel = doc?.getSelection();
-            if (!doc || !sel) return;
-            sel.removeAllRanges();
-            sel.addRange(sentence.range);
-            reportIframeSelection();
-          }),
-        );
-      }
+      if (!win) return;
+      // the handlers work on the frame the event came from: a fixed-layout
+      // spread has two iframes, and the selection lives in the one that
+      // was actually interacted with
+      const onPointerUp = () => reportIframeSelection(win);
+      const onKeyUp = () => reportIframeSelection(win);
+      const onClick = (e: MouseEvent) => {
+        this.handleContentClick();
+        selectIframeSentence(e, win);
+      };
+      win.addEventListener("pointerup", onPointerUp);
+      win.addEventListener("keyup", onKeyUp);
+      win.addEventListener("contextmenu", onIframeContextMenu);
+      win.addEventListener("click", onClick);
+      disposersFrame.push(() => {
+        win.removeEventListener("pointerup", onPointerUp);
+        win.removeEventListener("keyup", onKeyUp);
+        win.removeEventListener("click", onClick);
+      });
+      disposersFrame.push(
+        attachLongPress(win, () => win.document, (sentence) => {
+          if (this.props.selectionMenuOpen) return;
+          const doc = win.document;
+          const sel = doc.getSelection();
+          if (!sel) return;
+          sel.removeAllRanges();
+          sel.addRange(sentence.range);
+          reportIframeSelection(win);
+        }),
+      );
     };
     const detachDocListeners = (win: Window | null) => {
-      win?.removeEventListener("pointerup", reportIframeSelection);
-      win?.removeEventListener("keyup", reportIframeSelection);
-      win?.removeEventListener("contextmenu", onIframeContextMenu);
-      win?.removeEventListener("click", onIframeClick);
+      if (win) {
+        win.removeEventListener("contextmenu", onIframeContextMenu);
+      }
       for (const dispose of disposersFrame.splice(0)) dispose();
-    };
-
-    const onIframeClick = (e: MouseEvent) => {
-      this.handleContentClick();
-      selectIframeSentence(e);
     };
 
     const onRendererLoad = (e: Event) => {
       const win =
         (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
-      docWindow?.removeEventListener("wheel", onWheel);
-      detachDocListeners(docWindow);
+      if (!win) return;
+      // keep every loaded frame wired up: a fixed-layout spread has two
+      // iframes and the wheel/click handlers of one do not reach the other
+      if (docWindows.has(win)) return;
+      docWindows.add(win);
       docWindow = win;
-      win?.addEventListener("wheel", onWheel, { passive: false });
+      win.addEventListener("wheel", onWheel, { passive: false });
       attachDocListeners(win);
     };    // the view re-dispatches the renderer's `load` with {doc, index} and is
     // available before `open()` finishes (the renderer itself is not)
@@ -238,7 +254,7 @@ export class PaginatedReader
           | null;
         renderer?.setStyles?.(
           textScaleCss(this.props.textScale, this.props.lineHeight) +
-            `\nhtml, body { background: ${this.props.readingBackground} !important; }`,
+            `\nhtml, body { background: ${resolveBackground(this.props.readingBackground)} !important; }`,
         );
         // snapshot the position before init(): its first navigation emits
         // `relocate`, whose listener overwrites this.fraction, and the
@@ -255,7 +271,10 @@ export class PaginatedReader
         // restore the reading position after an engine switch
         if (!this.destroyed && hasSessionFraction) {
           await view.goToFraction(carryFraction);
-        } else if (!this.destroyed && this.props.savedPosition?.fraction) {
+        } else if (!this.destroyed && !savedCfi && this.props.savedPosition?.fraction) {
+          // no CFI: the saved fraction is the only position we have.
+          // When a CFI was restored it stays authoritative — it points at
+          // the exact range, while the fraction is only page-level
           await view.goToFraction(this.props.savedPosition.fraction);
         }
       } catch (e) {
@@ -269,10 +288,22 @@ export class PaginatedReader
 
     this.cleanup = () => {
       clearTimeout(wheelResetTimer);
-      docWindow?.removeEventListener("wheel", onWheel);
-      detachDocListeners(docWindow);
+      for (const win of docWindows) {
+        win.removeEventListener("wheel", onWheel);
+        detachDocListeners(win);
+      }
+      docWindows.clear();
+      docWindow = null;
       view.removeEventListener("load", onRendererLoad);
       view.removeEventListener("relocate", onRelocateListener);
+      // close() tears the renderer down (destroy + unload); remove() alone
+      // would leave the paginator's observer and media listeners alive in
+      // the detached shadow root
+      try {
+        view.close();
+      } catch {
+        // the renderer may not be initialized yet
+      }
       view.remove();
       this.view = null;
     };

@@ -27,6 +27,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // Chromium, and the engine switch is verified on both.
 const CASES = [
   { file: "nav-check.mjs", browser: "chromium" },
+  { file: "sort-check.mjs", browser: "chromium" },
   { file: "splash-check.mjs", browser: "chromium" },
   { file: "mobile-toolbar.mjs", browser: "webkit" },
   { file: "ai-selection.mjs", browser: "webkit" },
@@ -34,6 +35,7 @@ const CASES = [
   { file: "scroll-check.mjs", browser: "webkit" },
   { file: "deep-walk.mjs", browser: "webkit" },
   { file: "scroll-stability.mjs", browser: "webkit" },
+  { file: "internal-links.mjs", browser: "webkit" },
   { file: "position-persist.mjs", browser: "webkit" },
   { file: "refactor-check.mjs", browser: "webkit" },
   { file: "refactor-check.mjs", browser: "chromium" },
