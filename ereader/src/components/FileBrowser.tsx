@@ -41,6 +41,17 @@ export interface FileEntry {
 
 export type SortDir = "off" | "asc" | "desc";
 
+interface FileBrowserState {
+  // long-press tooltip: the full name plus the viewport rect of its row
+  tip: {
+    name: string;
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
+  } | null;
+}
+
 export interface FileBrowserProps {
   folder: string | null;
   entries: FileEntry[];
@@ -75,8 +86,139 @@ const formatDate = (date: Date) =>
   `${String(date.getDate()).padStart(2, "0")} ` +
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
-export class FileBrowser extends Component<FileBrowserProps> {
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP = 10;
+const TOOLTIP_MS = 2600;
+const TOOLTIP_GAP = 6;
+const TOOLTIP_EDGE = 8;
+
+export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
+  state: FileBrowserState = { tip: null };
+
+  private pressTimer: ReturnType<typeof setTimeout> | null = null;
+  private tipTimer: ReturnType<typeof setTimeout> | null = null;
+  private pressOrigin = { x: 0, y: 0 };
+  // a long press is followed by a click on release; open nothing in that case
+  private suppressOpen = false;
+
+  componentDidMount() {
+    // capture phase: the list scrolls itself, so a scroll does not bubble
+    window.addEventListener("scroll", this.hideTip, true);
+    window.addEventListener("resize", this.hideTip);
+    document.addEventListener("pointerdown", this.onDocumentPress);
+  }
+
+  componentWillUnmount() {
+    window.removeEventListener("scroll", this.hideTip, true);
+    window.removeEventListener("resize", this.hideTip);
+    document.removeEventListener("pointerdown", this.onDocumentPress);
+    this.clearPress();
+    this.clearTipTimer();
+  }
+
+  private onDocumentPress = () => {
+    // any new press dismisses a visible tooltip; the press itself still works
+    this.hideTip();
+  };
+
+  private clearPress = () => {
+    if (this.pressTimer !== null) {
+      clearTimeout(this.pressTimer);
+      this.pressTimer = null;
+    }
+  };
+
+  private clearTipTimer = () => {
+    if (this.tipTimer !== null) {
+      clearTimeout(this.tipTimer);
+      this.tipTimer = null;
+    }
+  };
+
+  private hideTip = () => {
+    this.clearTipTimer();
+    if (this.state.tip) this.setState({ tip: null });
+  };
+
+  private beginPress = (e: PointerEvent, name: string) => {
+    // touch and pen only: with a mouse the native `title` tooltip covers it,
+    // and a held mouse button would otherwise pop the bubble by accident
+    if (e.pointerType === "mouse") return;
+    this.clearPress();
+    this.suppressOpen = false;
+    this.pressOrigin = { x: e.clientX, y: e.clientY };
+    const row = e.currentTarget as HTMLElement;
+    this.pressTimer = setTimeout(() => {
+      this.pressTimer = null;
+      this.suppressOpen = true;
+      const rect = row.getBoundingClientRect();
+      this.clearTipTimer();
+      this.setState({
+        tip: {
+          name,
+          left: rect.left,
+          right: rect.right,
+          top: rect.top,
+          bottom: rect.bottom,
+        },
+      });
+      this.tipTimer = setTimeout(this.hideTip, TOOLTIP_MS);
+    }, LONG_PRESS_MS);
+  };
+
+  // moving the finger cancels the press: this is a scroll, not a long press
+  private trackPress = (e: PointerEvent) => {
+    if (this.pressTimer === null) return;
+    if (
+      Math.abs(e.clientX - this.pressOrigin.x) > LONG_PRESS_SLOP ||
+      Math.abs(e.clientY - this.pressOrigin.y) > LONG_PRESS_SLOP
+    ) {
+      this.clearPress();
+    }
+  };
+
+  private endPress = () => {
+    this.clearPress();
+  };
+
+  private openEntry = (name: string) => {
+    if (this.suppressOpen) {
+      // release after a long press: keep the tooltip, open nothing
+      this.suppressOpen = false;
+      return;
+    }
+    this.hideTip();
+    this.props.onOpen(name);
+  };
+
+  // clamp the bubble into the viewport and flip it above the row near the
+  // bottom edge; measured after render, so long names wrap first
+  private placeTip = (el: HTMLDivElement | null) => {
+    const tip = this.state.tip;
+    if (!el || !tip) return;
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const center = (tip.left + tip.right) / 2;
+    const left = Math.min(
+      Math.max(center, TOOLTIP_EDGE + w / 2),
+      vw - TOOLTIP_EDGE - w / 2,
+    );
+    let top = tip.bottom + TOOLTIP_GAP;
+    let shift = 0;
+    if (top + h > vh - TOOLTIP_EDGE) {
+      // too low for a bubble below: place it above the row
+      top = Math.max(tip.top - TOOLTIP_GAP, TOOLTIP_EDGE + h);
+      shift = -100;
+    }
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.style.transform = `translate(-50%, ${shift}%)`;
+  };
+
   render() {
+    const { tip } = this.state;
     const {
       folder,
       entries,
@@ -90,7 +232,6 @@ export class FileBrowser extends Component<FileBrowserProps> {
       onToggleDeepScan,
       canGoUp,
       onGoUp,
-      onOpen,
     } = this.props;
     return (
       <>
@@ -189,7 +330,14 @@ export class FileBrowser extends Component<FileBrowserProps> {
                 <div
                   key={entry.name}
                   className="file-row"
-                  onClick={() => onOpen(entry.name)}
+                  title={entry.name}
+                  onClick={() => this.openEntry(entry.name)}
+                  onPointerDown={(e) => this.beginPress(e, entry.name)}
+                  onPointerMove={this.trackPress}
+                  onPointerUp={this.endPress}
+                  onPointerCancel={this.endPress}
+                  onPointerLeave={this.endPress}
+                  onContextMenu={(e) => e.preventDefault()}
                 >
                   <span className="file-icon">
                     {iconFor(entry.name, entry.isDirectory)}
@@ -223,6 +371,19 @@ export class FileBrowser extends Component<FileBrowserProps> {
             </Section>
           )}
         </main>
+        {tip && (
+          <div
+            ref={this.placeTip}
+            className="file-tooltip"
+            role="tooltip"
+            style={{
+              left: `${(tip.left + tip.right) / 2}px`,
+              top: `${tip.bottom + TOOLTIP_GAP}px`,
+            }}
+          >
+            {tip.name}
+          </div>
+        )}
       </>
     );
   }

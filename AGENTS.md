@@ -162,6 +162,18 @@ Behaviour:
 - Sorting is tri-state: `off -> asc -> desc`; name and date sorts are
   mutually exclusive; folders always come first.
 
+### Library list (`FileBrowser.tsx`)
+
+- Rows ellipsize the name; desktop hover shows the full name through the
+  native `title`, and a long press (touch/pen, 500 ms without 10 px of
+  movement) shows it in a `.file-tooltip` bubble clamped into the viewport.
+- The bubble is measured after render (`placeTip`) because a long name wraps
+  first; it flips above the row near the bottom edge. It auto-hides after
+  2.6 s, on any new press, on scroll and on resize.
+- A long press must not open the book on release: `suppressOpen` eats the
+  click that follows it. Mobile CSS disables text selection and the native
+  callout on rows, so the press only shows the tooltip.
+
 ### Reader shell (`src/components/BookReader.tsx`)
 
 Owns only the chrome and the engine choice:
@@ -375,10 +387,10 @@ pnpm exec playwright install chromium webkit   # once
 pnpm test:e2e
 ```
 
-- Tests: `nav-check`, `sort-check`, `splash-check`, `mobile-toolbar`,
-  `ai-selection`, `model-picker`, `scroll-check`, `deep-walk`,
-  `scroll-stability`, `internal-links`, `position-persist`, `refactor-check`
-  (WebKit + Chromium).
+- Tests: `nav-check`, `sort-check`, `file-tooltip`, `splash-check`,
+  `mobile-toolbar`, `ai-selection`, `model-picker`, `scroll-check`,
+  `deep-walk`, `scroll-stability`, `internal-links`, `position-persist`,
+  `refactor-check` (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - The harness stub `llm_generate` mimics `llm.rs`: it streams raw tokens

@@ -24,6 +24,10 @@
     html .file-row {
       gap: 0;
       padding: 0.4rem 0;
+      // the long press is ours: no text selection handles or native menu
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
 
       .file-name {
         padding-left: 0;
