@@ -15,11 +15,11 @@
  */
 
 import {
-  FaRegFile,
-  FaRegFileImage,
-  FaRegFileLines,
-  FaRegFilePdf,
-  FaRegFolder,
+  FaFile,
+  FaFileImage,
+  FaFileLines,
+  FaFilePdf,
+  FaFolder,
 } from "react-icons/fa6";
 
 // TOC types are shared across the reader and the app shell
@@ -42,23 +42,24 @@ export const extension = (name: string) =>
 export const isEbook = (name: string) =>
   EBOOK_EXTENSIONS.includes(extension(name));
 
-// outline (non-filled) glyphs for the file list icons
+// one icon family and one weight for the whole list: solid glyphs, so the
+// folder and the page icons share the same corners and stroke
 export const iconFor = (name: string, isDirectory?: boolean) => {
-  if (isDirectory) return <FaRegFolder />;
+  if (isDirectory) return <FaFolder />;
   switch (extension(name)) {
     case "pdf":
-      return <FaRegFilePdf />;
+      return <FaFilePdf />;
     case "cbz":
-      return <FaRegFileImage />;
+      return <FaFileImage />;
     case "epub":
     case "mobi":
     case "azw3":
     case "azw":
     case "fb2":
     case "fbz":
-      return <FaRegFileLines />;
+      return <FaFileLines />;
     default:
-      return <FaRegFile />;
+      return <FaFile />;
   }
 };
 
