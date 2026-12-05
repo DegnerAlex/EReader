@@ -164,9 +164,16 @@ Behaviour:
 
 ### Library list (`FileBrowser.tsx`)
 
-- Rows ellipsize the name; desktop hover shows the full name through the
-  native `title`, and a long press (touch/pen, 500 ms without 10 px of
-  movement) shows it in a `.file-tooltip` bubble clamped into the viewport.
+- Each entry is two lines: the full name on top (it wraps, never ellipsized)
+  and a `size · YYYY.MM.DD HH:MM` line below. A folder without stat data keeps
+  a single line. The leading icon is 2.4rem so it spans both lines.
+- The row classes are `.file-row-name` / `.file-row-meta`, **not**
+  `.file-name` / `.file-meta`: Bulma defines its own `.file-name` (file-upload
+  widget) with `white-space: nowrap`, `text-overflow: ellipsis` and `1em` side
+  padding, which clipped the name and indented it against the meta line.
+- Desktop hover shows the same name through the native `title`, and a long
+  press (touch/pen, 500 ms without 10 px of movement) shows it in a
+  `.file-tooltip` bubble clamped into the viewport.
 - The bubble is measured after render (`placeTip`) because a long name wraps
   first; it flips above the row near the bottom edge. It auto-hides after
   2.6 s, on any new press, on scroll and on resize.
@@ -387,10 +394,10 @@ pnpm exec playwright install chromium webkit   # once
 pnpm test:e2e
 ```
 
-- Tests: `nav-check`, `sort-check`, `file-tooltip`, `splash-check`,
-  `mobile-toolbar`, `ai-selection`, `model-picker`, `scroll-check`,
-  `deep-walk`, `scroll-stability`, `internal-links`, `position-persist`,
-  `refactor-check` (WebKit + Chromium).
+- Tests: `nav-check`, `sort-check`, `file-tooltip`, `file-rows`,
+  `splash-check`, `mobile-toolbar`, `ai-selection`, `model-picker`,
+  `scroll-check`, `deep-walk`, `scroll-stability`, `internal-links`,
+  `position-persist`, `refactor-check` (WebKit + Chromium).
 - Shared code: `harness.mjs` (Tauri stub, browser launch, checker),
   `server.mjs` (serves `dist/`, `Books/`, `foliate-js`), `run-all.mjs`.
 - The harness stub `llm_generate` mimics `llm.rs`: it streams raw tokens

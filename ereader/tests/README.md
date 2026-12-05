@@ -39,6 +39,7 @@ is needed for the full suite.
 | `nav-check.mjs` | Chromium | folder navigation stays inside the library root, `..` visibility, no store drift |
 | `sort-check.mjs` | Chromium | the sort buttons re-sort the list immediately (the label and the order never disagree) |
 | `file-tooltip.mjs` | Chromium | a long press on a row shows the full file name, stays inside a narrow viewport, cancels on a drag and does not open the book |
+| `file-rows.mjs` | Chromium | every entry is two lines: the full name wraps above size and modification time |
 | `splash-check.mjs` | Chromium | static splash renders before JS and is dismissed after mount |
 | `mobile-toolbar.mjs` | WebKit | gear keeps the back button's inset on the right in both mobile orientations |
 | `ai-selection.mjs` | WebKit | selection pops the AI menu (in-window placement, streaming panel, translate language chips) |

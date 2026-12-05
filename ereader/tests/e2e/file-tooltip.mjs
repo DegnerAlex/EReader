@@ -45,7 +45,7 @@ const pointer = (type, dx = 0, dy = 0) =>
   page.evaluate(
     ({ name, type, dx, dy }) => {
       const row = [...document.querySelectorAll(".file-row")].find(
-        (r) => r.querySelector(".file-name")?.textContent === name,
+        (r) => r.querySelector(".file-row-name")?.textContent === name,
       );
       const rect = row.getBoundingClientRect();
       row.dispatchEvent(
@@ -73,7 +73,7 @@ const tipText = () =>
 // 1. the row carries the full name as its desktop hover title
 const title = await page.evaluate((name) => {
   const row = [...document.querySelectorAll(".file-row")].find(
-    (r) => r.querySelector(".file-name")?.textContent === name,
+    (r) => r.querySelector(".file-row-name")?.textContent === name,
   );
   return row?.getAttribute("title") ?? null;
 }, LONG);
@@ -113,7 +113,7 @@ if (box.left < -0.5 || box.right > 360.5) {
 await pointer("pointerup");
 await page.evaluate(() => {
   const row = [...document.querySelectorAll(".file-row")].find(
-    (r) => r.querySelector(".file-name")?.textContent?.endsWith("_v2.epub"),
+    (r) => r.querySelector(".file-row-name")?.textContent?.endsWith("_v2.epub"),
   );
   row.click();
 });

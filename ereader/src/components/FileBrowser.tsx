@@ -86,6 +86,16 @@ const formatDate = (date: Date) =>
   `${String(date.getDate()).padStart(2, "0")} ` +
   `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
+// second line of a row: size and modification time, whatever is known
+const formatMeta = (entry: FileEntry) => {
+  const parts: string[] = [];
+  if (!entry.isDirectory && typeof entry.size === "number") {
+    parts.push(formatSize(entry.size));
+  }
+  if (entry.mtime instanceof Date) parts.push(formatDate(entry.mtime));
+  return parts.join(" · ");
+};
+
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP = 10;
 const TOOLTIP_MS = 2600;
@@ -322,36 +332,36 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
                   <span className="file-icon">
                     <FaArrowTurnUp />
                   </span>
-                  <span className="file-name">..</span>
-                  <span className="file-meta" />
+                  <span className="file-text">
+                    <span className="file-row-name">..</span>
+                  </span>
                 </div>
               )}
-              {entries.map((entry) => (
-                <div
-                  key={entry.name}
-                  className="file-row"
-                  title={entry.name}
-                  onClick={() => this.openEntry(entry.name)}
-                  onPointerDown={(e) => this.beginPress(e, entry.name)}
-                  onPointerMove={this.trackPress}
-                  onPointerUp={this.endPress}
-                  onPointerCancel={this.endPress}
-                  onPointerLeave={this.endPress}
-                  onContextMenu={(e) => e.preventDefault()}
-                >
-                  <span className="file-icon">
-                    {iconFor(entry.name, entry.isDirectory)}
-                  </span>
-                  <span className="file-name">{entry.name}</span>
-                  <span className="file-meta">
-                    {!entry.isDirectory &&
-                      typeof entry.size === "number" &&
-                      formatSize(entry.size)}
-                    {entry.mtime instanceof Date &&
-                      ` · ${formatDate(entry.mtime)}`}
-                  </span>
-                </div>
-              ))}
+              {entries.map((entry) => {
+                const meta = formatMeta(entry);
+                return (
+                  <div
+                    key={entry.name}
+                    className="file-row"
+                    title={entry.name}
+                    onClick={() => this.openEntry(entry.name)}
+                    onPointerDown={(e) => this.beginPress(e, entry.name)}
+                    onPointerMove={this.trackPress}
+                    onPointerUp={this.endPress}
+                    onPointerCancel={this.endPress}
+                    onPointerLeave={this.endPress}
+                    onContextMenu={(e) => e.preventDefault()}
+                  >
+                    <span className="file-icon">
+                      {iconFor(entry.name, entry.isDirectory)}
+                    </span>
+                    <span className="file-text">
+                      <span className="file-row-name">{entry.name}</span>
+                      {meta && <span className="file-row-meta">{meta}</span>}
+                    </span>
+                  </div>
+                );
+              })}
               {entries.length === 0 && (
                 <div className="workspace-empty">Folder is empty</div>
               )}

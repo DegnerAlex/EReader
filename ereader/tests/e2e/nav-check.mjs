@@ -50,7 +50,7 @@ await openApp(page);
 
 // 1) at the root: no ".." row, two entries visible
 await page.waitForSelector(".file-row", { timeout: 15000 });
-const names0 = await page.$$eval(".file-row .file-name", (els) =>
+const names0 = await page.$$eval(".file-row .file-row-name", (els) =>
   els.map((e) => e.textContent),
 );
 const bookOnly = names0.filter((n) => n !== "..");
@@ -68,13 +68,13 @@ await page.click(".file-row:first-child");
 await page
   .waitForFunction(
     () =>
-      [...document.querySelectorAll(".file-row .file-name")].some(
+      [...document.querySelectorAll(".file-row .file-row-name")].some(
         (e) => e.textContent === "deep-book.epub",
       ),
     { timeout: 5000 },
   )
   .catch(() => {});
-const names1 = await page.$$eval(".file-row .file-name", (els) =>
+const names1 = await page.$$eval(".file-row .file-row-name", (els) =>
   els.map((e) => e.textContent).filter((n) => n !== ".."),
 );
 if (names1.join(",") !== "deep-book.epub") {
@@ -93,13 +93,13 @@ if (parentRows1 !== 1) {
   await page
     .waitForFunction(
       () =>
-        [...document.querySelectorAll(".file-row .file-name")].some(
+        [...document.querySelectorAll(".file-row .file-row-name")].some(
           (e) => e.textContent === "root-book.epub",
         ),
       { timeout: 5000 },
     )
     .catch(() => {});
-  const names2 = await page.$$eval(".file-row .file-name", (els) =>
+  const names2 = await page.$$eval(".file-row .file-row-name", (els) =>
     els.map((e) => e.textContent).filter((n) => n !== ".."),
   );
   if (!names2.includes("root-book.epub")) {

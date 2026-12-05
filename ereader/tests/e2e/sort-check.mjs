@@ -38,7 +38,7 @@ await openApp(page);
 await page.waitForSelector(".file-row", { timeout: 15000 });
 
 const names = () =>
-  page.$$eval(".file-row .file-name", (els) =>
+  page.$$eval(".file-row .file-row-name", (els) =>
     els.map((e) => e.textContent).filter((n) => n !== ".."),
   );
 const label = (n) =>
