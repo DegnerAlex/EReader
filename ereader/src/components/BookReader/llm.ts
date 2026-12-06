@@ -30,6 +30,9 @@ export interface LlmModelInfo {
     description: string;
     sizeBytes: number;
     downloaded: boolean;
+    /** false when the device does not have enough RAM to load the model;
+     *  older backends omit the field, absence counts as supported */
+    supported?: boolean;
 }
 
 /** Snapshot of the engine, polled by the model picker during a download. */

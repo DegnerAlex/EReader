@@ -51,6 +51,7 @@ pub fn run() {
         // selection popup: copy selection to the clipboard
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_os::init())
+        .plugin(tauri_plugin_keepalive::init())
         .manage(llm::LlmState::default())
         .invoke_handler(tauri::generate_handler![
             llm::llm_status,

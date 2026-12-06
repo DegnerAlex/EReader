@@ -1,0 +1,4 @@
+/.tauri/
+/build/
+/build.gradle.kts.bak
+local.properties

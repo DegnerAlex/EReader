@@ -45,6 +45,7 @@ export class ModelRow extends Component<ModelRowProps> {
     render() {
         const {model, selected, pending, status, onChoose} = this.props;
         const active = model.id === selected;
+        const supported = model.supported !== false;
         const downloading =
             status?.downloading && status.downloadModel === model.id;
         const progress = downloading ? status?.downloadProgress ?? 0 : 0;
@@ -52,8 +53,10 @@ export class ModelRow extends Component<ModelRowProps> {
         return (
             <button
                 type="button"
-                className={"model-row" + (active ? " active" : "")}
-                onClick={() => onChoose(model)}
+                className={
+                    "model-row" + (active ? " active" : "") + (supported ? "" : " unsupported")
+                }
+                onClick={() => supported && onChoose(model)}
             >
                 <span className="model-radio" aria-hidden="true">
                     {active ? <FaCheck/> : null}
@@ -77,7 +80,9 @@ export class ModelRow extends Component<ModelRowProps> {
                         </span>
                     )}
                 </span>
-                {!model.downloaded && (
+                {!supported ? (
+                    <span className="model-action">Not enough RAM</span>
+                ) : !model.downloaded && (
                     <span className="model-action">
                         {downloading || pending === model.id ? (
                             <span>{pct}%</span>

@@ -94,6 +94,9 @@ upstream Tauri template and is not maintained; prefer this file and
     ├── src-tauri/
     │   ├── src/lib.rs              plugins registration
     │   ├── src/llm.rs              on-device LLM (llama.cpp) engine + commands
+    │   ├── plugins/keepalive/      local Tauri plugin: the Android
+    │   │                           foreground service protecting the LLM
+    │   │                           load/generation from task killers
     │   ├── capabilities/default.json
     │   ├── tauri.conf.json         identifier me.ergofox.ereader
     │   ├── gen/android/            committed, hand-patched Android project
@@ -689,6 +692,24 @@ pnpm test:e2e
   drops the previous weights before loading the new model, because two 2B
   models plus compute buffers do not fit in phone RAM. The frontend passes
   `llmModel` to both `llm_prepare` and `llm_generate`.
+- **LLM load plan follows device RAM** (`total_ram_bytes()` from
+  `/proc/meminfo`): below 4 GiB the model is CPU-only with mmap OFF (the
+  lazy-mmap page-fault storm visibly stalls the whole device) and the 2B
+  model is REFUSED (`ModelKind::min_ram`, enforced in `llm_prepare` and
+  `llm_generate` with a user-facing message, and reflected in the picker
+  through `LlmModelInfo.supported`); 4–6 GiB caps the GPU offload at 12
+  layers (a full offload copies all weights into one large GPU allocation
+  — on unified-memory devices that spike is what got apps killed);
+  ≥ 6 GiB offloads everything. mlock stays off everywhere.
+- **LLM keepalive (Android):** `plugins/keepalive` is a local Tauri plugin
+  (Rust + Kotlin) holding a quiet foreground service (`dataSync` type,
+  notification channel "AI assistant") while a model downloads or
+  generates. Rust drives it reference-counted (`KeepaliveGuard` in llm.rs)
+  — download and generation may overlap, the service stops with the last
+  owner. Desktop builds compile a no-op stub. The Kotlin plugin is
+  registered by `register_android_plugin("me.ergofox.ereader.keepalive",
+  "KeepalivePlugin")`; the service lives in the plugin's `android/`
+  project, not in `gen/android`.
 - **LLM downloads:** `llm_prepare` starts a background download and
   `llm_status` polls progress (`downloadModel`, `downloadProgress`, and the
   per-model `downloaded` flag). Downloads are serialized; a second request

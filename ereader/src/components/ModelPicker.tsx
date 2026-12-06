@@ -94,11 +94,18 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
             const status = await llmStatus();
             // prime the rows so the dialog never shows an empty list on open
             this.applyStatus(status);
-            // a stale/unknown id from an older build falls back to a real model
-            let known = status.models.find((item) => item.id === model);
+            // a stale/unknown id from an older build falls back to a real
+            // model; an unsupported one (too little RAM) falls back to the
+            // first supported model, so the default never fails to load
+            let known = status.models.find(
+                (item) => item.id === model && item.supported !== false,
+            );
             if (!known && status.models.length) {
-                model = status.models[0].id;
-                known = status.models[0];
+                const fallback =
+                    status.models.find((item) => item.supported !== false) ??
+                    status.models[0];
+                model = fallback.id;
+                known = fallback;
                 this.props.onModelChange(model);
                 void saveLlmModel(model);
             }

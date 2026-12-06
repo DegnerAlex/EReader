@@ -40,10 +40,36 @@ use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
-const N_CTX: u32 = 4096;
-const MAX_PROMPT_TOKENS: usize = 3072;
+const N_CTX: u32 = 2048;
+const MAX_PROMPT_TOKENS: usize = 1536;
 const MAX_NEW_TOKENS: i32 = 512;
 const SEED: u32 = 1234;
+
+const GIB: u64 = 1024 * 1024 * 1024;
+/// Above this the device can afford full GPU offload for both models.
+const FULL_OFFLOAD_RAM: u64 = 6 * GIB;
+/// Below this even the 1B model runs with care: CPU only, no mmap (no
+/// page-fault storm), and the 2B model is refused outright.
+const LOW_RAM: u64 = 4 * GIB;
+/// Between 4 and 6 GiB the 2B model loads, but only with a small number of
+/// layers on the GPU: a full offload copies every weight into one large
+/// GPU allocation, which on unified-memory devices is exactly the memory
+/// spike that gets the app killed.
+const PARTIAL_OFFLOAD_LAYERS: u32 = 12;
+
+/// Total device RAM from `/proc/meminfo` (works on Linux and Android);
+/// `None` when the file cannot be read (assume a big desktop).
+fn total_ram_bytes() -> Option<u64> {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
+    for line in meminfo.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            // "  3456789 kB"
+            let kb: u64 = rest.trim().trim_end_matches(" kB").trim().parse().ok()?;
+            return Some(kb * 1024);
+        }
+    }
+    None
+}
 
 /// On-device models offered in the reader settings. Only one GGUF is loaded
 /// at a time: a 2B model plus its compute buffers is too much to keep two of
@@ -99,6 +125,35 @@ impl ModelKind {
             Self::Gemma3_1B => "gemma-3-1b-it-Q4_K_M.gguf",
             Self::Gemma2_2B => "gemma-2-2b-it-Q4_K_M.gguf",
         }
+    }
+
+    /// The RAM the device must have for the model to load at all; smaller
+    /// devices are told to use the smaller model instead of being killed
+    /// mid-load by the OS. `None` RAM (no /proc/meminfo) reads as plenty.
+    fn min_ram(self) -> u64 {
+        match self {
+            Self::Gemma3_1B => 3 * GIB,
+            Self::Gemma2_2B => 4 * GIB,
+        }
+    }
+
+    fn human_ram(bytes: u64) -> String {
+        format!("{:.1} GB", bytes as f64 / GIB as f64)
+    }
+
+    /// A user-facing reason when the device cannot run this model.
+    fn unsupported_reason(self, ram: Option<u64>) -> Option<String> {
+        let ram = ram?;
+        if ram >= self.min_ram() {
+            return None;
+        }
+        Some(format!(
+            "This device has {} of RAM; {} needs at least {}. \
+             Choose Gemma 3 1B instead.",
+            Self::human_ram(ram),
+            self.name(),
+            Self::human_ram(self.min_ram()),
+        ))
     }
 
     fn url(self) -> &'static str {
@@ -209,6 +264,9 @@ pub struct LlmModelInfo {
     pub description: String,
     pub size_bytes: u64,
     pub downloaded: bool,
+    /// False when this device does not have enough RAM to load the model;
+    /// the picker disables the row.
+    pub supported: bool,
 }
 
 /// Snapshot for `llm_status` (polled by the model picker while a download
@@ -482,50 +540,52 @@ fn ensure_loaded(
     }
     let backend = slot.backend.as_ref().ok_or("backend not ready")?;
 
-    // GPU offload first; a broken/missing Vulkan device shows up as a load
-    // error, so fall back to pure CPU instead of dying. The 32-bit Android
-    // ABIs are built without the Vulkan backend at all (the C++ Vulkan
-    // headers do not support them), so ask the backend whether it can offload
-    // before asking for GPU layers — otherwise the load would silently
-    // succeed on the CPU while claiming GPU offload.
-    let can_offload = backend.supports_gpu_offload();
+    // The load plan follows the device RAM (see the constants at the top):
+    // big devices offload every layer, middle ones cap the layers (the full
+    // offload copies ALL weights into one large GPU allocation, which on
+    // unified-memory devices is exactly the memory spike that gets the app
+    // killed), small ones run CPU-only. mmap stays ON wherever the device
+    // can afford it — mapped pages are file-backed and reclaimable, so the
+    // system can evict them instead of killing us; on LOW-RAM devices mmap
+    // goes OFF because the page-fault storm of a lazy 0.8-1.7 GB read
+    // visibly stalls the whole system (direct sequential read instead).
+    let ram = total_ram_bytes();
+    let can_offload = backend.supports_gpu_offload() && ram.map_or(true, |ram| ram >= LOW_RAM);
+    let gpu_layers = if can_offload {
+        match ram {
+            Some(ram) if ram < FULL_OFFLOAD_RAM => PARTIAL_OFFLOAD_LAYERS,
+            _ => 1000,
+        }
+    } else {
+        0
+    };
+    let use_mmap = ram.map_or(true, |ram| ram >= LOW_RAM);
+
     // the load flags are pinned explicitly, never left to library defaults:
-    // mmap keeps the weights file-backed (pages load on demand and are
-    // shared with the OS page cache instead of doubling the file in RAM),
-    // mlock stays OFF — it would pin 0.8-1.7 GB of weights and can fail on
-    // phones with strict RLIMIT_MEMLOCK
+    // mlock stays OFF everywhere — it would pin 0.8-1.7 GB of weights and
+    // can fail on phones with strict RLIMIT_MEMLOCK
+    let params = |gpu_layers: u32| {
+        LlamaModelParams::default()
+            .with_n_gpu_layers(gpu_layers)
+            .with_use_mmap(use_mmap)
+            .with_use_mlock(false)
+    };
     let loaded = if can_offload {
-        let gpu_params = LlamaModelParams::default()
-            .with_n_gpu_layers(1000)
-            .with_use_mmap(true)
-            .with_use_mlock(false);
-        LlamaModel::load_from_file(backend, &path, &gpu_params)
+        LlamaModel::load_from_file(backend, &path, &params(gpu_layers))
             .map(|m| (m, true))
             .or_else(|gpu_err| {
                 emit(LlmEvent::Status {
                     phase: "fallback".into(),
                     progress: Some(0.0),
                 });
-                LlamaModel::load_from_file(
-                    backend,
-                    &path,
-                    &LlamaModelParams::default()
-                        .with_use_mmap(true)
-                        .with_use_mlock(false),
-                )
-                .map(|m| (m, false))
-                .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
+                LlamaModel::load_from_file(backend, &path, &params(0))
+                    .map(|m| (m, false))
+                    .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
             })?
     } else {
-        LlamaModel::load_from_file(
-            backend,
-            &path,
-            &LlamaModelParams::default()
-                .with_use_mmap(true)
-                .with_use_mlock(false),
-        )
-        .map(|m| (m, false))
-        .map_err(|cpu_err| format!("model load failed (cpu: {cpu_err})"))?
+        LlamaModel::load_from_file(backend, &path, &params(0))
+            .map(|m| (m, false))
+            .map_err(|cpu_err| format!("model load failed (cpu: {cpu_err})"))?
     };
 
     slot.model = Some(loaded.0);
@@ -718,6 +778,43 @@ fn generate(
     Ok(out)
 }
 
+/// Reference count over the Android keepalive foreground service: the
+/// model download and the generation can overlap (generation waits for the
+/// download), so the service stops only when the LAST owner is done. The
+/// desktop build makes `set_running` a no-op.
+static KEEPALIVE_REFS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn keepalive_start(app: &AppHandle) {
+    use tauri_plugin_keepalive::KeepaliveExt;
+    if KEEPALIVE_REFS.fetch_add(1, Ordering::SeqCst) == 0 {
+        let _ = app.keepalive().set_running(true);
+    }
+}
+
+fn keepalive_stop(app: &AppHandle) {
+    use tauri_plugin_keepalive::KeepaliveExt;
+    if KEEPALIVE_REFS.fetch_sub(1, Ordering::SeqCst) == 1 {
+        let _ = app.keepalive().set_running(false);
+    }
+}
+
+/// Guards one keepalive reference for the scope it is held in: the
+/// constructor takes a reference, the drop releases it.
+struct KeepaliveGuard(AppHandle);
+
+impl KeepaliveGuard {
+    fn new(app: &AppHandle) -> Self {
+        keepalive_start(app);
+        Self(app.clone())
+    }
+}
+
+impl Drop for KeepaliveGuard {
+    fn drop(&mut self) {
+        keepalive_stop(&self.0);
+    }
+}
+
 fn run_generate(
     app: AppHandle,
     kind: ModelKind,
@@ -761,6 +858,11 @@ fn run_generate(
     // counter after this one took its snapshot
     let is_cancelled = || st.generation.load(Ordering::SeqCst) != generation;
 
+    // a foreground service (Android) keeps the process protected while the
+    // model loads and generates: killed mid-load, the whole translation is
+    // lost with no error ever reaching the UI
+    let _keepalive = KeepaliveGuard::new(&app);
+
     // the llama.cpp bindings can panic (the code below assumes they might).
     // A panic must not leave the frontend waiting for an answer forever, so
     // the generation runs inside catch_unwind and always ends with a
@@ -779,6 +881,11 @@ fn run_generate(
                 let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
                 info.ready_model = None;
                 info.error = None;
+            }
+            // refuse models the device cannot load: the error must reach
+            // the panel as a message, not as a process kill
+            if let Some(reason) = kind.unsupported_reason(total_ram_bytes()) {
+                return Err(reason);
             }
             let mut slot = st.slot.lock().unwrap_or_else(|e| e.into_inner());
             {
@@ -826,6 +933,7 @@ pub fn llm_status(app: AppHandle) -> LlmStatus {
             description: kind.description().into(),
             size_bytes: kind.size_bytes(),
             downloaded: model_location(&app, *kind).map(|p| p.is_file()).unwrap_or(false),
+            supported: kind.unsupported_reason(total_ram_bytes()).is_none(),
         })
         .collect();
     LlmStatus {
@@ -857,8 +965,17 @@ pub fn llm_prepare(app: AppHandle, model: String) -> Result<(), String> {
     let kind = ModelKind::parse(&model).ok_or_else(|| format!("unknown model: {model}"))?;
     // a retry must not keep showing the previous failure in the picker
     state(&app).info.lock().unwrap_or_else(|e| e.into_inner()).error = None;
+    // refuse models the device cannot load instead of letting the OS kill
+    // the app half-way through the download
+    if let Some(reason) = kind.unsupported_reason(total_ram_bytes()) {
+        set_error(&state(&app), reason.clone());
+        return Err(reason);
+    }
     let task_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // a long download is exactly when OEM task killers strike; keep the
+        // process foreground for its duration
+        let _keepalive = KeepaliveGuard::new(&task_app);
         // a background download is not tied to a generation: it runs to
         // completion even if the user cancels
         let never = || false;
@@ -1040,6 +1157,44 @@ mod tests {
         assert_eq!(LlmAction::Translate.temperature(), 0.25);
         assert_eq!(LlmAction::Explain.temperature(), 0.7);
         assert_eq!(LlmAction::Summarize.temperature(), 0.7);
+    }
+
+    /// The RAM ladder must stay coherent: the 2B model always needs at
+    /// least as much as the 1B one, and the offload thresholds sit above
+    /// the smallest supported device.
+    #[test]
+    fn ram_ladder_is_coherent() {
+        assert!(ModelKind::Gemma2_2B.min_ram() > ModelKind::Gemma3_1B.min_ram());
+        // the 2B model needs exactly the LOW_RAM threshold: below it the
+        // device runs CPU-only and refuses the 2B outright
+        assert_eq!(LOW_RAM, ModelKind::Gemma2_2B.min_ram());
+        assert!(FULL_OFFLOAD_RAM > LOW_RAM);
+    }
+
+    /// `/proc/meminfo` parsing: the MemTotal line is in kB.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn total_ram_parses_meminfo() {
+        // every Linux box has /proc/meminfo; a desktop has far more than
+        // the small-device threshold
+        let ram = total_ram_bytes();
+        assert!(ram.map_or(true, |ram| ram > LOW_RAM), "ram: {ram:?}");
+    }
+
+    /// Devices below a model's minimum RAM get a reason that names the
+    /// smaller model; at or above it there is nothing to say.
+    #[test]
+    fn unsupported_reason_names_the_smaller_model() {
+        let small = Some(ModelKind::Gemma2_2B.min_ram() - 1);
+        let reason = ModelKind::Gemma2_2B.unsupported_reason(small).expect("refused");
+        assert!(reason.contains("Gemma 3 1B"), "reason: {reason}");
+
+        assert!(ModelKind::Gemma2_2B
+            .unsupported_reason(Some(ModelKind::Gemma2_2B.min_ram()))
+            .is_none());
+        // unknown RAM (no /proc/meminfo): allow, a desktop has no /proc
+        // limits that match a phone
+        assert!(ModelKind::Gemma2_2B.unsupported_reason(None).is_none());
     }
 
     /// The download size check must not rely on the Content-Length header:

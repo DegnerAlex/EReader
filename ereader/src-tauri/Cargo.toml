@@ -45,6 +45,9 @@ tauri-plugin-clipboard-manager = "2"
 # platform detection (android / ios / linux / ...): the mobile layout is
 # keyed to the platform, not the screen size
 tauri-plugin-os = "2"
+# local plugin: the Android foreground service that protects the model
+# load / generation from the system task killers (see plugins/keepalive)
+tauri-plugin-keepalive = { path = "plugins/keepalive" }
 # blocking HTTP client for the first-start LLM model download (pure rustls,
 # no OpenSSL — works on desktop and Android alike)
 ureq = "2"
