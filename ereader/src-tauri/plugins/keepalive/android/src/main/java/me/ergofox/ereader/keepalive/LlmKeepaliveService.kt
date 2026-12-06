@@ -23,7 +23,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 
 /**
  * A quiet foreground service shown while the on-device AI model loads or
@@ -36,11 +35,12 @@ class LlmKeepaliveService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = buildNotification()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // Android 14+ requires the type to match the manifest and the
-            // permission FOREGROUND_SERVICE_DATA_SYNC
-            ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, notification,
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            // the dataSync type must match the manifest declaration; Android
+            // 14 additionally requires the FOREGROUND_SERVICE_DATA_SYNC
+            // permission (declared in this library's manifest)
+            startForeground(
+                NOTIFICATION_ID, notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {

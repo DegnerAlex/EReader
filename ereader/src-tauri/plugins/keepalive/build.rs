@@ -15,5 +15,10 @@
 const COMMANDS: &[&str] = &[];
 
 fn main() {
-    tauri_plugin::Builder::new(COMMANDS).build();
+    // the android path makes the build script emit `cargo:android_library_path`,
+    // which the app's build script turns into the gradle include of this
+    // plugin's android project — without it the Kotlin plugin never ships
+    tauri_plugin::Builder::new(COMMANDS)
+        .android_path("android")
+        .build();
 }
