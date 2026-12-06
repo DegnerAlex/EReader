@@ -50,10 +50,6 @@ and is remembered between sessions.
 - **Folder-based** — pick a library root once (native dialog on the desktop,
   the Android storage picker on phones); it is remembered and restored on the
   next start.
-- **Open from the command line** (desktop) — `ereader /path/to/book.epub`
-  skips the library and opens the book right away; a second launch forwards
-  the path to the running instance (single-instance), so every book ends up
-  in the same window.
 - **Navigate folders in place** — subfolders are listed first, then the book
   files; the current path is shown in the top bar with an up button.
 - **Sorting** — by name or by date, each tri-state (off → ascending →
@@ -65,6 +61,16 @@ and is remembered between sessions.
   the full name in a tooltip bubble.
 - **Live folder** — on the desktop the open folder is watched and the list
   refreshes itself when files appear or change.
+
+### Command line (desktop)
+
+```sh
+ereader /path/to/book.epub     # opens the book instead of the library
+```
+
+A book path argument skips the library and opens the book right away. A
+second launch forwards the path to the running instance (single-instance),
+so every book ends up in the same window.
 
 ### On-device AI
 
