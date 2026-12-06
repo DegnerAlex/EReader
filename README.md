@@ -41,9 +41,26 @@ and is remembered between sessions.
 
 - **Material Design 3** with neutral surfaces — the accent color is used
   only for interactive elements.
-- **Dark palette** included.
+- **Dark palette** follows the system setting automatically.
 - **Phone layout** for both orientations, edge-to-edge with the Android
   system bars; the hardware back button closes the reader.
+
+### Library
+
+- **Folder-based** — pick a library root once (native dialog on the desktop,
+  the Android storage picker on phones); it is remembered and restored on the
+  next start.
+- **Navigate folders in place** — subfolders are listed first, then the book
+  files; the current path is shown in the top bar with an up button.
+- **Sorting** — by name or by date, each tri-state (off → ascending →
+  descending), folders always first. The choice is remembered.
+- **Deep scan** — optionally walk the whole tree recursively and list every
+  e-book under the root, wherever it sits.
+- **Readable rows** — every row shows the full (wrapping, never clipped)
+  file name plus a `size · date` line; on touch devices a long press shows
+  the full name in a tooltip bubble.
+- **Live folder** — on the desktop the open folder is watched and the list
+  refreshes itself when files appear or change.
 
 ### On-device AI
 
@@ -53,7 +70,7 @@ the same on a phone — and a floating menu appears next to it.
 | Action | What it does |
 | --- | --- |
 | **Explain** | Explains the passage in plain language |
-| **Translate** | Translates it into one of 12 languages (English, Russian, German, French, Spanish, Italian, Ukrainian, Polish, Portuguese, Turkish, Chinese, Japanese) |
+| **Translate** | Translates it into one of 32 languages (Germanic, Romance, Slavic, other European, Arabic, Hebrew, Hindi and East Asian — the full list lives in the language chips of the answer panel) |
 | **Summarize** | Gives a short summary of the passage |
 | **Copy** | Copies the selection to the clipboard |
 | **Search** | Opens a web search for the selection in the system browser |
@@ -101,11 +118,23 @@ the only network access in the whole app is the one-time model download.
 Grab the latest build from the
 [GitHub Releases page](https://github.com/DegnerAlex/EReader/releases):
 
-- `app-universal-release.apk` — Android (aarch64, signed release build);
+- `app-universal-release.apk` — Android, direct installation (all four ABIs,
+  signed release build);
+- `app-universal-release.aab` — Android App Bundle, for uploading to
+  Google Play;
 - desktop bundles for Linux (`.deb` / `.AppImage` / `.rpm`).
 
 On first start the app asks which AI model to download; nothing else needs
 configuring.
+
+On the desktop a book can also be opened straight from the command line:
+
+```sh
+ereader /path/to/book.epub     # opens the book instead of the library
+```
+
+A second launch with another book forwards the path to the running instance
+(single-instance), so every book ends up in the same window.
 
 ## Development
 
@@ -124,34 +153,58 @@ docker compose up        # starts the Tauri window + Vite
 Release bundles are built the same way, through the Makefile:
 
 ```sh
-make linux-release       # AppImage + deb + rpm
-make appimage            # or a single bundle
-make deb
-make rpm
+make linux-release              # AppImage + deb + rpm in one go
+make linux-release-appimage     # or a single bundle
+make linux-release-deb
+make linux-release-rpm
 ```
 
-The Android APK is built for every supported ABI (`aarch64`, `armv7`,
-`i686`, `x86_64`):
+The Android release is built for every supported ABI (`aarch64`, `armv7`,
+`i686`, `x86_64`) — the 64-bit ones with the Vulkan GPU offload:
 
 ```sh
-make android-release
+make android-release            # all four ABIs
+make android-release-aarch64    # or a single ABI while debugging one target
 ```
 
-Generated files are removed with:
+Generated files are removed on the host, no container needed:
 
 ```sh
 make clean-build     # build output only
 make clean           # build output + node_modules
 ```
 
+Container builds write their files as root; if `rm` hits such a leftover the
+target retries the same paths once with sudo.
+
+The Docker containers themselves are managed with:
+
+```sh
+make docker-clean    # stop + remove the compose project's containers only
+```
+
+This touches nothing outside the project (the `frontend` and `ereader`
+services plus their own orphaned `run-*` containers) and keeps the volumes,
+including the cargo registry cache.
+
 Releases are published with the GitHub CLI — the version comes from
 `ereader/src-tauri/tauri.conf.json`:
 
 ```sh
 make release-create      # tag v<version> + create the GitHub release
-make release-upload      # upload the bundles to the release
+make release-upload      # upload AppImage, deb, rpm, APK and AAB
 make release             # both
 ```
+
+The frontend has a headless Playwright suite (WebKit + Chromium, the Tauri
+backend is stubbed in-page, so no display server or Rust build is needed):
+
+```sh
+docker compose run --rm --no-deps --user root frontend sh -c \
+    "cd /srv && pnpm build && pnpm test:e2e"
+```
+
+See `ereader/tests/README.md` for the details.
 
 Notes:
 
@@ -188,6 +241,7 @@ Notes:
 | Crate | Purpose |
 | --- | --- |
 | [tauri](https://v2.tauri.app/) 2 | app shell, window, IPC commands and official plugins (dialog, fs, store, opener, clipboard, scoped-storage) |
+| [tauri-plugin-single-instance](https://v2.tauri.app/plugin/single-instance/) | desktop only: a second launch forwards its argv (the book path) to the running window |
 | [llama-cpp-2](https://crates.io/crates/llama-cpp-2) | llama.cpp bindings for the on-device Gemma models (Vulkan feature on Linux and Android) |
 | [ureq](https://crates.io/crates/ureq) | blocking HTTPS client for the one-time model download (pure rustls, no OpenSSL) |
 | [serde](https://serde.rs/) | IPC payloads and settings |
