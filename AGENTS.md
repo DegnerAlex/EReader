@@ -693,14 +693,22 @@ pnpm test:e2e
   models plus compute buffers do not fit in phone RAM. The frontend passes
   `llmModel` to both `llm_prepare` and `llm_generate`.
 - **LLM load plan follows device RAM** (`total_ram_bytes()` from
-  `/proc/meminfo`): below 4 GiB the model is CPU-only with mmap OFF (the
-  lazy-mmap page-fault storm visibly stalls the whole device) and the 2B
-  model is REFUSED (`ModelKind::min_ram`, enforced in `llm_prepare` and
-  `llm_generate` with a user-facing message, and reflected in the picker
-  through `LlmModelInfo.supported`); 4–6 GiB caps the GPU offload at 12
-  layers (a full offload copies all weights into one large GPU allocation
-  — on unified-memory devices that spike is what got apps killed);
-  ≥ 6 GiB offloads everything. mlock stays off everywhere.
+  `/proc/meminfo`): **≥ 6 GiB** gets full GPU offload with mmap; **below
+  6 GiB** the model runs CPU-only with mmap OFF — the direct sequential
+  read avoids the page-fault storm that visibly stalls the whole device,
+  and skipping the GPU removes both the Mali stall/crash class (Exynos
+  1380 / Galaxy A35 hung the system for seconds and died during the load)
+  and the large unified-memory GPU allocation. There is no partial-offload
+  middle ground: it still spikes the memory AND still runs on the flaky
+  driver. The 2B model is REFUSED below 4 GiB (`ModelKind::min_ram`,
+  enforced in `llm_prepare` and `llm_generate` with a user-facing message,
+  and reflected in the picker through `LlmModelInfo.supported`); mlock
+  stays off everywhere.
+- **Vulkan crash marker:** a `vulkan-crash` file in the models dir is
+  written before every GPU load attempt and removed when the load returns
+  (graceful error or success — only a DEAD process leaves it behind). The
+  next launch sees it and goes CPU-only, turning a Mali SIGSEGV into a
+  one-time event instead of a crash loop.
 - **LLM keepalive (Android):** `plugins/keepalive` is a local Tauri plugin
   (Rust + Kotlin) holding a quiet foreground service (`dataSync` type,
   notification channel "AI assistant") while a model downloads or

@@ -46,16 +46,18 @@ const MAX_NEW_TOKENS: i32 = 512;
 const SEED: u32 = 1234;
 
 const GIB: u64 = 1024 * 1024 * 1024;
-/// Above this the device can afford full GPU offload for both models.
-const FULL_OFFLOAD_RAM: u64 = 6 * GIB;
-/// Below this even the 1B model runs with care: CPU only, no mmap (no
-/// page-fault storm), and the 2B model is refused outright.
+/// GPU offload (and mmap) only on devices with real headroom: below this
+/// the model runs on the CPU. A partial offload is NOT a middle ground —
+/// it still copies its layers into one large GPU allocation (on
+/// unified-memory devices that is system RAM, exactly the spike that gets
+/// the app killed) and it still runs on mobile GPU drivers that are known
+/// to stall or crash (Mali on Exynos/Samsung devices hangs the whole
+/// system during the load). CPU inference of the 1B model is plenty fast
+/// for translations; the 2B model needs the headroom anyway.
+const GPU_OFFLOAD_RAM: u64 = 6 * GIB;
+/// Below this even the 1B model runs with care, and the 2B model is
+/// refused outright (see ModelKind::min_ram).
 const LOW_RAM: u64 = 4 * GIB;
-/// Between 4 and 6 GiB the 2B model loads, but only with a small number of
-/// layers on the GPU: a full offload copies every weight into one large
-/// GPU allocation, which on unified-memory devices is exactly the memory
-/// spike that gets the app killed.
-const PARTIAL_OFFLOAD_LAYERS: u32 = 12;
 
 /// Total device RAM from `/proc/meminfo` (works on Linux and Android);
 /// `None` when the file cannot be read (assume a big desktop).
@@ -133,7 +135,9 @@ impl ModelKind {
     fn min_ram(self) -> u64 {
         match self {
             Self::Gemma3_1B => 3 * GIB,
-            Self::Gemma2_2B => 4 * GIB,
+            // exactly the LOW_RAM threshold: below it the device runs
+            // CPU-only and refuses the 2B outright
+            Self::Gemma2_2B => LOW_RAM,
         }
     }
 
@@ -376,6 +380,20 @@ fn model_location(app: &AppHandle, kind: ModelKind) -> Result<PathBuf, String> {
     Ok(dir.join("models").join(kind.file_name()))
 }
 
+/// Vulkan crash blacklist: a marker file in the models dir, written BEFORE
+/// every GPU load attempt and removed only after a full GPU generation
+/// succeeded. Some mobile GPUs (Mali, e.g. Exynos 1380 in the Galaxy A35)
+/// crash the process inside the Vulkan driver — a SIGSEGV that no Rust
+/// error handling can catch, so the GPU/CPU fallback in ensure_loaded
+/// never runs. The marker turns that death into a one-time event: the next
+/// launch sees the marker, skips Vulkan and runs on the CPU.
+fn vulkan_crash_marker(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(model_location(app, ModelKind::DEFAULT)?
+        .parent()
+        .ok_or("no models dir")?
+        .join("vulkan-crash"))
+}
+
 /// Download one GGUF (0.8 or 1.7 GB) with progress events. Writes to
 /// `<name>.part` and renames on success, so an interrupted download never
 /// leaves a broken model file behind.
@@ -522,6 +540,7 @@ fn ensure_loaded(
     kind: ModelKind,
     path: PathBuf,
     emit: &mut dyn FnMut(LlmEvent),
+    gpu_allowed: bool,
 ) -> Result<(), String> {
     if slot.model.is_some() && slot.kind == Some(kind) {
         return Ok(());
@@ -541,25 +560,18 @@ fn ensure_loaded(
     let backend = slot.backend.as_ref().ok_or("backend not ready")?;
 
     // The load plan follows the device RAM (see the constants at the top):
-    // big devices offload every layer, middle ones cap the layers (the full
-    // offload copies ALL weights into one large GPU allocation, which on
-    // unified-memory devices is exactly the memory spike that gets the app
-    // killed), small ones run CPU-only. mmap stays ON wherever the device
-    // can afford it — mapped pages are file-backed and reclaimable, so the
-    // system can evict them instead of killing us; on LOW-RAM devices mmap
-    // goes OFF because the page-fault storm of a lazy 0.8-1.7 GB read
-    // visibly stalls the whole system (direct sequential read instead).
+    // >= 6 GiB gets full GPU offload and mmap; below that the model runs
+    // CPU-only with mmap OFF — the direct sequential read avoids the
+    // page-fault storm that visibly stalls the whole device, and skipping
+    // the GPU entirely removes both the Mali stall/crash class and the
+    // large unified-memory allocation. mlock stays OFF everywhere — it
+    // would pin 0.8-1.7 GB of weights and can fail on phones with strict
+    // RLIMIT_MEMLOCK.
     let ram = total_ram_bytes();
-    let can_offload = backend.supports_gpu_offload() && ram.map_or(true, |ram| ram >= LOW_RAM);
-    let gpu_layers = if can_offload {
-        match ram {
-            Some(ram) if ram < FULL_OFFLOAD_RAM => PARTIAL_OFFLOAD_LAYERS,
-            _ => 1000,
-        }
-    } else {
-        0
-    };
-    let use_mmap = ram.map_or(true, |ram| ram >= LOW_RAM);
+    let can_offload = gpu_allowed
+        && backend.supports_gpu_offload()
+        && ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM);
+    let use_mmap = ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM);
 
     // the load flags are pinned explicitly, never left to library defaults:
     // mlock stays OFF everywhere — it would pin 0.8-1.7 GB of weights and
@@ -571,17 +583,39 @@ fn ensure_loaded(
             .with_use_mlock(false)
     };
     let loaded = if can_offload {
-        LlamaModel::load_from_file(backend, &path, &params(gpu_layers))
+        // write the crash marker BEFORE touching the GPU driver: if the
+        // process dies inside it (uncatchable SIGSEGV on some Mali
+        // drivers), the next launch finds the marker and goes CPU-only.
+        // The marker is removed as soon as the load RETURNS — a graceful
+        // error or a completed load must not blacklist the GPU; only a
+        // dead process leaves it behind. (The models dir carries it, so
+        // ensure_loaded needs no app handle.)
+        let marker = path.parent().map(|dir| dir.join("vulkan-crash"));
+        if let Some(marker) = &marker {
+            let _ = std::fs::write(marker, b"vulkan load in progress");
+        }
+        let remove_marker = |emit: &mut dyn FnMut(LlmEvent)| {
+            if let Some(marker) = &marker {
+                let _ = std::fs::remove_file(marker);
+            }
+            // silence the unused-parameter lint in the CPU-only arm
+            let _ = emit;
+        };
+        let attempt = LlamaModel::load_from_file(backend, &path, &params(1000))
             .map(|m| (m, true))
             .or_else(|gpu_err| {
                 emit(LlmEvent::Status {
                     phase: "fallback".into(),
                     progress: Some(0.0),
                 });
+                remove_marker(emit);
                 LlamaModel::load_from_file(backend, &path, &params(0))
                     .map(|m| (m, false))
                     .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
-            })?
+            });
+        let loaded = attempt?;
+        remove_marker(&mut |_| {});
+        loaded
     } else {
         LlamaModel::load_from_file(backend, &path, &params(0))
             .map(|m| (m, false))
@@ -787,14 +821,21 @@ static KEEPALIVE_REFS: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomi
 fn keepalive_start(app: &AppHandle) {
     use tauri_plugin_keepalive::KeepaliveExt;
     if KEEPALIVE_REFS.fetch_add(1, Ordering::SeqCst) == 0 {
-        let _ = app.keepalive().set_running(true);
+        if let Err(e) = app.keepalive().set_running(true) {
+            // visible in adb logcat: a failed keepalive means no foreground
+            // protection, which is exactly what the memory-kill debugging
+            // needs to know
+            eprintln!("keepalive start failed: {e}");
+        }
     }
 }
 
 fn keepalive_stop(app: &AppHandle) {
     use tauri_plugin_keepalive::KeepaliveExt;
     if KEEPALIVE_REFS.fetch_sub(1, Ordering::SeqCst) == 1 {
-        let _ = app.keepalive().set_running(false);
+        if let Err(e) = app.keepalive().set_running(false) {
+            eprintln!("keepalive stop failed: {e}");
+        }
     }
 }
 
@@ -892,7 +933,13 @@ fn run_generate(
                 let mut emit = |ev: LlmEvent| {
                     channel.send(ev).ok();
                 };
-                ensure_loaded(&mut slot, kind, path, &mut emit)?;
+                // the Vulkan crash marker forbids the GPU: the previous
+                // attempt died inside the driver (uncatchable SIGSEGV on
+                // some Mali GPUs), so this load goes CPU-only
+                let gpu_allowed = vulkan_crash_marker(&app)
+                    .map(|marker| !marker.exists())
+                    .unwrap_or(true);
+                ensure_loaded(&mut slot, kind, path, &mut emit, gpu_allowed)?;
             }
             {
                 let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
@@ -907,6 +954,18 @@ fn run_generate(
     let st = state(&app);
     match result {
         Ok(text) => {
+            // a full GPU generation survived: the driver works on this
+            // device, clear the crash marker so future loads may offload
+            let gpu_used = st
+                .slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .gpu;
+            if gpu_used {
+                if let Ok(marker) = vulkan_crash_marker(&app) {
+                    let _ = std::fs::remove_file(&marker);
+                }
+            }
             channel.send(LlmEvent::Done { text }).ok();
         }
         Err(message) => {
@@ -1071,7 +1130,8 @@ mod tests {
         let lang = std::env::var("EREADER_TEST_LANG").unwrap_or_else(|_| "English".into());
         let mut slot = EngineSlot::default();
         let mut emit = |_| {};
-        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit).expect("model load");
+        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit, true)
+            .expect("model load");
         eprintln!("gpu offload: {}", slot.gpu);
         let never_cancelled = || false;
         let channel = Channel::<LlmEvent>::new(|_| Ok(()));
@@ -1168,7 +1228,7 @@ mod tests {
         // the 2B model needs exactly the LOW_RAM threshold: below it the
         // device runs CPU-only and refuses the 2B outright
         assert_eq!(LOW_RAM, ModelKind::Gemma2_2B.min_ram());
-        assert!(FULL_OFFLOAD_RAM > LOW_RAM);
+        assert!(GPU_OFFLOAD_RAM > LOW_RAM);
     }
 
     /// `/proc/meminfo` parsing: the MemTotal line is in kB.
