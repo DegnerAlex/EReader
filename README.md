@@ -151,52 +151,6 @@ no local installs required. Two services run the dev app:
 docker compose up        # starts the Tauri window + Vite
 ```
 
-Release bundles are built the same way, through the Makefile:
-
-```sh
-make linux-release              # AppImage + deb + rpm in one go
-make linux-release-appimage     # or a single bundle
-make linux-release-deb
-make linux-release-rpm
-```
-
-The Android release is built for every supported ABI (`aarch64`, `armv7`,
-`i686`, `x86_64`) — the 64-bit ones with the Vulkan GPU offload:
-
-```sh
-make android-release            # all four ABIs
-make android-release-aarch64    # or a single ABI while debugging one target
-```
-
-Generated files are removed on the host, no container needed:
-
-```sh
-make clean-build     # build output only
-make clean           # build output + node_modules
-```
-
-Container builds write their files as root; if `rm` hits such a leftover the
-target retries the same paths once with sudo.
-
-The Docker containers themselves are managed with:
-
-```sh
-make docker-clean    # stop + remove the compose project's containers only
-```
-
-This touches nothing outside the project (the `frontend` and `ereader`
-services plus their own orphaned `run-*` containers) and keeps the volumes,
-including the cargo registry cache.
-
-Releases are published with the GitHub CLI — the version comes from
-`ereader/src-tauri/tauri.conf.json`:
-
-```sh
-make release-create      # tag v<version> + create the GitHub release
-make release-upload      # upload AppImage, deb, rpm, APK and AAB
-make release             # both
-```
-
 The frontend has a headless Playwright suite (WebKit + Chromium, the Tauri
 backend is stubbed in-page, so no display server or Rust build is needed):
 
@@ -206,6 +160,10 @@ docker compose run --rm --no-deps --user root frontend sh -c \
 ```
 
 See `ereader/tests/README.md` for the details.
+
+Everything else — release bundles, Android builds, cleaning and the GitHub
+release flow — goes through the `Makefile` in the repo root; its targets are
+documented in the comments right in the file.
 
 Notes:
 
