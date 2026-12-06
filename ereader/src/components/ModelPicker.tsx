@@ -40,9 +40,10 @@ interface ModelPickerState {
     open: boolean;
     status: LlmStatus | null;
     error: string | null;
-    // download requested from this panel; tracked so progress is visible
-    waiting: string | null;
-    starting: string | null;
+    // the model this panel is acquiring: from the click until the status
+    // reports it downloaded (prepareLlm already returns while the backend
+    // downloads in the background, so one field covers both phases)
+    pending: string | null;
 }
 
 export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
@@ -50,8 +51,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         open: false,
         status: null,
         error: null,
-        waiting: null,
-        starting: null,
+        pending: null,
     };
 
     private timer: ReturnType<typeof setInterval> | undefined;
@@ -76,7 +76,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
     // closing a book tears the reader session down; the dialog belongs to it
     close = () => {
         this.stop();
-        this.setState({waiting: null, open: false});
+        this.setState({pending: null, open: false});
     };
 
     // restore the chosen model; if it is not on disk yet, open the picker so
@@ -93,17 +93,16 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         try {
             const status = await llmStatus();
             // prime the rows so the dialog never shows an empty list on open
-            this.setState({status, error: status.error});
+            this.applyStatus(status);
             // a stale/unknown id from an older build falls back to a real model
-            if (status.models.length && !status.models.some((item) => item.id === model)) {
+            let known = status.models.find((item) => item.id === model);
+            if (!known && status.models.length) {
                 model = status.models[0].id;
+                known = status.models[0];
                 this.props.onModelChange(model);
                 void saveLlmModel(model);
             }
-            const selectedDownloaded = status.models.some(
-                (item) => item.id === model && item.downloaded,
-            );
-            if (!selectedDownloaded) this.open();
+            if (!known?.downloaded) this.open();
         } catch (e) {
             console.error("llm_status failed", e);
         }
@@ -120,6 +119,11 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         this.timer = undefined;
     }
 
+    // every status snapshot lands here: it feeds the rows and the error line
+    private applyStatus(status: LlmStatus) {
+        this.setState({status, error: status.error});
+    }
+
     private refresh = async () => {
         // no pre-await open check: start() fires refresh right after
         // setState({open: true}) and preact has not applied the state yet.
@@ -130,14 +134,14 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
             const status = await llmStatus();
             if (!this.state.open) return;
             // the download started from this panel finished: dismiss it
-            if (this.state.waiting && status.models.some(
-                (item) => item.id === this.state.waiting && item.downloaded,
+            if (this.state.pending && status.models.some(
+                (item) => item.id === this.state.pending && item.downloaded,
             )) {
-                this.setState({waiting: null});
+                this.setState({pending: null});
                 this.close();
                 return;
             }
-            this.setState({status, error: status.error});
+            this.applyStatus(status);
         } catch (e) {
             if (this.state.open) {
                 this.setState({error: String((e as Error)?.message ?? e)});
@@ -155,26 +159,25 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
             this.close();
             return;
         }
-        // already downloading: just make sure the progress row is visible
-        if (this.state.status?.downloading && this.state.status.downloadModel === model.id) return;
         void this.download(model.id);
     };
 
     private download = async (id: string) => {
-        this.setState({waiting: id, starting: id, error: null});
+        // already downloading: just make sure the progress row is visible
+        if (this.state.status?.downloading && this.state.status.downloadModel === id) return;
+        this.setState({pending: id, error: null});
         try {
             await prepareLlm(id);
             await this.refresh();
         } catch (e) {
-            this.setState({error: String((e as Error)?.message ?? e)});
-        } finally {
-            this.setState({starting: null});
+            // the row falls back to its Get button
+            this.setState({pending: null, error: String((e as Error)?.message ?? e)});
         }
     };
 
     render() {
         const {selected} = this.props;
-        const {open, status, error, starting} = this.state;
+        const {open, status, error, pending} = this.state;
         if (!open) return null;
         const models = status?.models ?? [];
         return (
@@ -201,7 +204,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
                                 key={model.id}
                                 model={model}
                                 selected={selected}
-                                starting={starting}
+                                pending={pending}
                                 status={status}
                                 onChoose={this.choose}
                             />

@@ -409,6 +409,128 @@ export class SeamlessReader
       container.removeEventListener("wheel", onWheelManual),
     );
 
+    this.wireContentEvents(container, disposers);
+
+    // ── the windowing machine below is intentionally one mount-scoped
+    // closure context: fillChain / pending / fillEpoch / lastSelfWrite /
+    // lastScrollTop are per-mount state shared by the fill, maintain and
+    // restore paths. Do not split it into instance fields lightly — see
+    // the exact-shift notes in each function. ────────────────────────────
+
+    // initial window and position restore (after an engine switch or
+    // opening a book with a previously saved position)
+    if (this.fraction <= 0.001 && (this.props.savedPosition?.fraction ?? 0) > 0) {
+      this.fraction = this.props.savedPosition!.fraction!;
+    }
+    {
+      const f = this.fraction;
+      const { index: target, within } = metrics.locate(f);
+      // seed the contiguous range around the target: appends in ascending
+      // order on an empty flow produce the correct DOM order with zero
+      // scrollTop shifts, so the position step below is never skipped
+      const seed = (): Promise<unknown> => {
+        let chain: Promise<unknown> = Promise.resolve();
+        if (target > 0) {
+          chain = chain.then(() => ensureSection(target - 1));
+        }
+        chain = chain.then(() => ensureSection(target));
+        if (target + 1 < sections.length) {
+          chain = chain.then(() => ensureSection(target + 1));
+        }
+        return chain;
+      };
+      void seed().then(() => {
+        if (isCancelled()) return null;
+        extendForward();
+        const el = rendered.get(target);
+        if (!el) return null;
+        // position once, unless the user already started scrolling
+        if (container.scrollTop !== 0 && f > 0) return null;
+        container.scrollTop = Math.max(
+          0,
+          contentTop(el) +
+            within * el.offsetHeight -
+            container.clientHeight * 0.3,
+        );
+        noteSelfWrite();
+        onScroll();
+        return el;
+      });
+    }
+
+    // TOC / internal-link jump: reset the contiguous range around the
+    // target — a far jump would otherwise fill every section in between
+    this.jumpAction = (index: number, frag: string | null) => {
+      this.rendered.clear();
+      this.range = { first: -1, last: -1 };
+      // invalidate the loads that are still running: they must not insert
+      // their section into the rebuilt DOM, and their promises must not
+      // resolve the request that replaces them
+      fillEpoch += 1;
+      pending.clear();
+      // the sections that were rendered are gone from the DOM now
+      for (const loadedIndex of [...loaded]) releaseSection(loadedIndex);
+      // clear the flow itself: the sections are its children, so
+      // replaceChildren(flow) on the container would keep them
+      flow.replaceChildren();
+      void ensureSection(index)
+        .then((wrapper) => {
+          if (!wrapper || isCancelled()) return null;
+          if (index + 1 < sections.length) {
+            return ensureSection(index + 1);
+          }
+          return wrapper;
+        })
+        .then(() => {
+          if (isCancelled()) return;
+          const wrapper = this.rendered.get(index);
+          if (!wrapper) return;
+          let top = contentTop(wrapper);
+          if (frag != null) {
+            const fragStr = String(frag);
+            const target =
+              wrapper.querySelector(
+                `[id="${CSS.escape(`s${index}-${fragStr}`)}"]`,
+              ) ??
+              wrapper.querySelector(
+                `[data-foliate-id="${CSS.escape(fragStr)}"]`,
+              );
+            if (target) {
+              top =
+                (target as HTMLElement).getBoundingClientRect().top -
+                container.getBoundingClientRect().top +
+                container.scrollTop;
+            }
+          }
+          // always instant: a smooth scroll fires scroll events
+          // mid-flight and corrupts the landing position
+          container.scrollTo({ top: Math.max(0, top) });
+          noteSelfWrite();
+          onScroll();
+        });
+    };
+
+    this.cleanup = () => {
+      disposers.forEach((fn) => fn());
+      this.rendered = new Map();
+      // invalidate the running loads: they must not insert into the DOM
+      // that is about to go away (their promises resolve with null)
+      fillEpoch += 1;
+      pending.clear();
+      // free the blob resources of the loaded sections
+      for (const index of [...loaded]) releaseSection(index);
+      container.replaceChildren();
+    };
+  }
+
+  // ── content events: sentence pick on click / long-press, selection
+  // reporting, internal links, the context menu. Self-contained on purpose:
+  // it talks only to the container, the disposers and the props — the
+  // windowing machine in mount() stays untouched. ────────────────────────
+  private wireContentEvents(
+    container: HTMLElement,
+    disposers: Array<() => void>,
+  ) {
     // click on a word (collapsed selection, no link) selects the sentence
     // that contains it and pops the AI menu; with the menu already open a
     // plain click only dismisses it
@@ -516,111 +638,6 @@ export class SeamlessReader
       container.removeEventListener("keyup", reportSelection);
       container.removeEventListener("contextmenu", onContextMenu);
     });
-
-    // initial window and position restore (after an engine switch or
-    // opening a book with a previously saved position)
-    if (this.fraction <= 0.001 && (this.props.savedPosition?.fraction ?? 0) > 0) {
-      this.fraction = this.props.savedPosition!.fraction!;
-    }
-    {
-      const f = this.fraction;
-      const { index: target, within } = metrics.locate(f);
-      // seed the contiguous range around the target: appends in ascending
-      // order on an empty flow produce the correct DOM order with zero
-      // scrollTop shifts, so the position step below is never skipped
-      const seed = (): Promise<unknown> => {
-        let chain: Promise<unknown> = Promise.resolve();
-        if (target > 0) {
-          chain = chain.then(() => ensureSection(target - 1));
-        }
-        chain = chain.then(() => ensureSection(target));
-        if (target + 1 < sections.length) {
-          chain = chain.then(() => ensureSection(target + 1));
-        }
-        return chain;
-      };
-      void seed().then(() => {
-        if (isCancelled()) return null;
-        extendForward();
-        const el = rendered.get(target);
-        if (!el) return null;
-        // position once, unless the user already started scrolling
-        if (container.scrollTop !== 0 && f > 0) return null;
-        container.scrollTop = Math.max(
-          0,
-          contentTop(el) +
-            within * el.offsetHeight -
-            container.clientHeight * 0.3,
-        );
-        noteSelfWrite();
-        onScroll();
-        return el;
-      });
-    }
-
-    // TOC / internal-link jump: reset the contiguous range around the
-    // target — a far jump would otherwise fill every section in between
-    this.jumpAction = (index: number, frag: string | null) => {
-      this.rendered.clear();
-      this.range = { first: -1, last: -1 };
-      // invalidate the loads that are still running: they must not insert
-      // their section into the rebuilt DOM, and their promises must not
-      // resolve the request that replaces them
-      fillEpoch += 1;
-      pending.clear();
-      // the sections that were rendered are gone from the DOM now
-      for (const loadedIndex of [...loaded]) releaseSection(loadedIndex);
-      // clear the flow itself: the sections are its children, so
-      // replaceChildren(flow) on the container would keep them
-      flow.replaceChildren();
-      void ensureSection(index)
-        .then((wrapper) => {
-          if (!wrapper || isCancelled()) return null;
-          if (index + 1 < sections.length) {
-            return ensureSection(index + 1);
-          }
-          return wrapper;
-        })
-        .then(() => {
-          if (isCancelled()) return;
-          const wrapper = this.rendered.get(index);
-          if (!wrapper) return;
-          let top = contentTop(wrapper);
-          if (frag != null) {
-            const fragStr = String(frag);
-            const target =
-              wrapper.querySelector(
-                `[id="${CSS.escape(`s${index}-${fragStr}`)}"]`,
-              ) ??
-              wrapper.querySelector(
-                `[data-foliate-id="${CSS.escape(fragStr)}"]`,
-              );
-            if (target) {
-              top =
-                (target as HTMLElement).getBoundingClientRect().top -
-                container.getBoundingClientRect().top +
-                container.scrollTop;
-            }
-          }
-          // always instant: a smooth scroll fires scroll events
-          // mid-flight and corrupts the landing position
-          container.scrollTo({ top: Math.max(0, top) });
-          noteSelfWrite();
-          onScroll();
-        });
-    };
-
-    this.cleanup = () => {
-      disposers.forEach((fn) => fn());
-      this.rendered = new Map();
-      // invalidate the running loads: they must not insert into the DOM
-      // that is about to go away (their promises resolve with null)
-      fillEpoch += 1;
-      pending.clear();
-      // free the blob resources of the loaded sections
-      for (const index of [...loaded]) releaseSection(index);
-      container.replaceChildren();
-    };
   }
 
   private buildTocMap(generation: number) {

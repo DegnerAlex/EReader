@@ -57,6 +57,9 @@ export class PaginatedReader
   private containerRef = createRef<HTMLDivElement>();
   private view: FoliateView | null = null;
   private fraction = 0;
+  // the iframe of the most recently loaded frame: the default target of the
+  // content wiring (a fixed-layout spread keeps one window per frame)
+  private docWindow: Window | null = null;
   private cleanup: (() => void) | null = null;
   private destroyed = false;
 
@@ -110,7 +113,6 @@ export class PaginatedReader
     // not bubble into each other. Every loaded frame therefore keeps its
     // own window here instead of replacing the previous one.
     const docWindows = new Set<Window>();
-    let docWindow: Window | null = null;
     let wheelAcc = 0;
     let wheelCooldown = 0;
     let wheelResetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -137,10 +139,100 @@ export class PaginatedReader
       void (dir > 0 ? view.next() : view.prev());
     };
 
+    // per-iframe disposers (long-press handlers), cleared on every doc swap
+    const disposersFrame: Array<() => void> = [];
+    const { attachDocListeners, detachDocListeners } = this.contentWiring(
+      disposersFrame,
+    );
+
+    const onRendererLoad = (e: Event) => {
+      const win =
+        (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
+      if (!win) return;
+      // keep every loaded frame wired up: a fixed-layout spread has two
+      // iframes and the wheel/click handlers of one do not reach the other
+      if (docWindows.has(win)) return;
+      docWindows.add(win);
+      this.docWindow = win;
+      win.addEventListener("wheel", onWheel, { passive: false });
+      attachDocListeners(win);
+    };    // the view re-dispatches the renderer's `load` with {doc, index} and is
+    // available before `open()` finishes (the renderer itself is not)
+    view.addEventListener("load", onRendererLoad);
+
+    void (async () => {
+      try {
+        await view.open(this.props.book);
+        if (this.destroyed) return;
+        const renderer = view.renderer as
+          | (HTMLElement & { setStyles?: (css: string) => void })
+          | null;
+        renderer?.setStyles?.(
+          textScaleCss(this.props.textScale, this.props.lineHeight) +
+            `\nhtml, body { background: ${resolveBackground(this.props.readingBackground)} !important; }`,
+        );
+        // snapshot the position before init(): its first navigation emits
+        // `relocate`, whose listener overwrites this.fraction, and the
+        // carry-over below would then use the chapter-start fraction
+        const carryFraction = this.fraction;
+        const hasSessionFraction = carryFraction > 0.001;
+        const savedCfi =
+          !hasSessionFraction ? this.props.savedPosition?.cfi : undefined;
+        if (savedCfi) {
+          await view.init({ lastLocation: savedCfi });
+        } else {
+          await view.init({ showTextStart: !hasSessionFraction });
+        }
+        // restore the reading position after an engine switch
+        if (!this.destroyed && hasSessionFraction) {
+          await view.goToFraction(carryFraction);
+        } else if (!this.destroyed && !savedCfi && this.props.savedPosition?.fraction) {
+          // no CFI: the saved fraction is the only position we have.
+          // When a CFI was restored it stays authoritative — it points at
+          // the exact range, while the fraction is only page-level
+          await view.goToFraction(this.props.savedPosition.fraction);
+        }
+      } catch (e) {
+        if (!this.destroyed) {
+          this.props.onError(
+            "setupFoliate: " + String((e as Error)?.stack ?? e),
+          );
+        }
+      }
+    })();
+
+    this.cleanup = () => {
+      clearTimeout(wheelResetTimer);
+      for (const win of docWindows) {
+        win.removeEventListener("wheel", onWheel);
+        detachDocListeners(win);
+      }
+      docWindows.clear();
+      this.docWindow = null;
+      view.removeEventListener("load", onRendererLoad);
+      view.removeEventListener("relocate", onRelocateListener);
+      // close() tears the renderer down (destroy + unload); remove() alone
+      // would leave the paginator's observer and media listeners alive in
+      // the detached shadow root
+      try {
+        view.close();
+      } catch {
+        // the renderer may not be initialized yet
+      }
+      view.remove();
+      this.view = null;
+    };
+  }
+
+  // ── content wiring for the paginator's iframes: selection reporting,
+  // sentence pick on click / long-press and the context menu. The wheel
+  // machinery stays in mount() — it shares the frame set and the
+  // accumulator with the load/cleanup paths. ──────────────────────────────
+  private contentWiring(disposersFrame: Array<() => void>) {
     // selection reporting and the native context menu inside the iframe:
     // selection rects live in the iframe viewport and are translated into
     // main-document coordinates by the frame's offset
-    const reportIframeSelection = (win: Window | null = docWindow) => {
+    const reportIframeSelection = (win: Window | null = this.docWindow) => {
       const report = this.props.onSelection;
       const doc = win?.document;
       if (!report || !doc) return;
@@ -170,11 +262,9 @@ export class PaginatedReader
       });
     };
     const onIframeContextMenu = (e: Event) => e.preventDefault();
-    // per-iframe disposers (long-press handlers), cleared on every doc swap
-    const disposersFrame: Array<() => void> = [];
 
     // click / long-press on a word → the sentence that contains it
-    const selectIframeSentence = (e: MouseEvent, win: Window | null = docWindow) => {
+    const selectIframeSentence = (e: MouseEvent, win: Window | null = this.docWindow) => {
       if (this.props.selectionMenuOpen || this.props.overlayOpen) return;
       const doc = win?.document;
       if (!doc) return;
@@ -230,83 +320,7 @@ export class PaginatedReader
       for (const dispose of disposersFrame.splice(0)) dispose();
     };
 
-    const onRendererLoad = (e: Event) => {
-      const win =
-        (e as CustomEvent<{ doc?: Document }>).detail?.doc?.defaultView ?? null;
-      if (!win) return;
-      // keep every loaded frame wired up: a fixed-layout spread has two
-      // iframes and the wheel/click handlers of one do not reach the other
-      if (docWindows.has(win)) return;
-      docWindows.add(win);
-      docWindow = win;
-      win.addEventListener("wheel", onWheel, { passive: false });
-      attachDocListeners(win);
-    };    // the view re-dispatches the renderer's `load` with {doc, index} and is
-    // available before `open()` finishes (the renderer itself is not)
-    view.addEventListener("load", onRendererLoad);
-
-    void (async () => {
-      try {
-        await view.open(this.props.book);
-        if (this.destroyed) return;
-        const renderer = view.renderer as
-          | (HTMLElement & { setStyles?: (css: string) => void })
-          | null;
-        renderer?.setStyles?.(
-          textScaleCss(this.props.textScale, this.props.lineHeight) +
-            `\nhtml, body { background: ${resolveBackground(this.props.readingBackground)} !important; }`,
-        );
-        // snapshot the position before init(): its first navigation emits
-        // `relocate`, whose listener overwrites this.fraction, and the
-        // carry-over below would then use the chapter-start fraction
-        const carryFraction = this.fraction;
-        const hasSessionFraction = carryFraction > 0.001;
-        const savedCfi =
-          !hasSessionFraction ? this.props.savedPosition?.cfi : undefined;
-        if (savedCfi) {
-          await view.init({ lastLocation: savedCfi });
-        } else {
-          await view.init({ showTextStart: !hasSessionFraction });
-        }
-        // restore the reading position after an engine switch
-        if (!this.destroyed && hasSessionFraction) {
-          await view.goToFraction(carryFraction);
-        } else if (!this.destroyed && !savedCfi && this.props.savedPosition?.fraction) {
-          // no CFI: the saved fraction is the only position we have.
-          // When a CFI was restored it stays authoritative — it points at
-          // the exact range, while the fraction is only page-level
-          await view.goToFraction(this.props.savedPosition.fraction);
-        }
-      } catch (e) {
-        if (!this.destroyed) {
-          this.props.onError(
-            "setupFoliate: " + String((e as Error)?.stack ?? e),
-          );
-        }
-      }
-    })();
-
-    this.cleanup = () => {
-      clearTimeout(wheelResetTimer);
-      for (const win of docWindows) {
-        win.removeEventListener("wheel", onWheel);
-        detachDocListeners(win);
-      }
-      docWindows.clear();
-      docWindow = null;
-      view.removeEventListener("load", onRendererLoad);
-      view.removeEventListener("relocate", onRelocateListener);
-      // close() tears the renderer down (destroy + unload); remove() alone
-      // would leave the paginator's observer and media listeners alive in
-      // the detached shadow root
-      try {
-        view.close();
-      } catch {
-        // the renderer may not be initialized yet
-      }
-      view.remove();
-      this.view = null;
-    };
+    return { attachDocListeners, detachDocListeners };
   }
 
   private applyTypography() {

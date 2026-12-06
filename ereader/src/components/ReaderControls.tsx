@@ -104,6 +104,28 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             llmModel,
             onOpenModelPicker,
         } = this.props;
+        // both stepper groups share one three-button shape: decrease by
+        // /1.1, reset to the default, increase by x1.1
+        const steppers = [
+            {
+                group: "text-size-group",
+                title: "text size",
+                value: textScale,
+                reset: DEFAULT_TEXT_SCALE,
+                set: (v: number) => this.setTextScale(v),
+                minus: <span className="letter-a">A&nbsp;-</span>,
+                plus: <span className="letter-a">A&nbsp;+</span>,
+            },
+            {
+                group: "line-height-group",
+                title: "line spacing",
+                value: lineHeight,
+                reset: DEFAULT_LINE_HEIGHT,
+                set: (v: number) => this.setLineHeight(v),
+                minus: <><FaTextHeight/>&nbsp;-</>,
+                plus: <><FaTextHeight/> &nbsp;+</>,
+            },
+        ];
         return (
             <div className="reader-controls">
                 <div className="background-group">
@@ -125,58 +147,33 @@ export class ReaderControls extends Component<ReaderControlsProps> {
 
                 <div className="controls-spacer"/>
 
-                <div className="text-size-group">
-                    <Button
-                        className="control-btn"
-                        title="Decrease text size"
-                        onClick={() => this.setTextScale(textScale / 1.1)}
-                    >
-                        <span className="letter-a">A&nbsp;-</span>
-                    </Button>
-                    <Button
-                        className="control-btn"
-                        title="Reset text size"
-                        onClick={() => this.setTextScale(DEFAULT_TEXT_SCALE)}
-                    >
-                        <FaRotateLeft/>
-                    </Button>
-                    <Button
-                        className="control-btn"
-                        title="Increase text size"
-                        onClick={() => this.setTextScale(textScale * 1.1)}
-                    >
-                        <span className="letter-a">A&nbsp;+</span>
-                    </Button>
-                </div>
-
-                <div className="controls-spacer"/>
-
                 {/* line spacing group and the model/layout row are separate
                     wrap units: each moves to a new line as a whole */}
-                <div className="line-height-group">
-                    <Button
-                        className="control-btn"
-                        title="Decrease line spacing"
-                        onClick={() => this.setLineHeight(lineHeight / 1.1)}
-                    >
-                        <FaTextHeight/>
-                        &nbsp;-
-                    </Button>
-                    <Button
-                        className="control-btn"
-                        title="Reset line spacing"
-                        onClick={() => this.setLineHeight(DEFAULT_LINE_HEIGHT)}
-                    >
-                        <FaRotateLeft/>
-                    </Button>
-                    <Button
-                        className="control-btn"
-                        title="Increase line spacing"
-                        onClick={() => this.setLineHeight(lineHeight * 1.1)}
-                    >
-                        <FaTextHeight/> &nbsp;+
-                    </Button>
-                </div>
+                {steppers.map(({group, title, value, reset, set, minus, plus}) => (
+                    <div className={group} key={group}>
+                        <Button
+                            className="control-btn"
+                            title={`Decrease ${title}`}
+                            onClick={() => set(value / 1.1)}
+                        >
+                            {minus}
+                        </Button>
+                        <Button
+                            className="control-btn"
+                            title={`Reset ${title}`}
+                            onClick={() => set(reset)}
+                        >
+                            <FaRotateLeft/>
+                        </Button>
+                        <Button
+                            className="control-btn"
+                            title={`Increase ${title}`}
+                            onClick={() => set(value * 1.1)}
+                        >
+                            {plus}
+                        </Button>
+                    </div>
+                ))}
 
                 <div className="controls-spacer"/>
 

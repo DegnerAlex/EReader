@@ -27,8 +27,9 @@ import type {LlmModelInfo, LlmStatus} from "../BookReader/llm";
 interface ModelRowProps {
     model: LlmModelInfo;
     selected: string;
-    // id of a model whose prepareLlm request is still in flight
-    starting: string | null;
+    // id of a model this panel is acquiring (request in flight or download
+    // running); while set, the row shows the progress instead of "Get"
+    pending: string | null;
     status: LlmStatus | null;
     onChoose: (model: LlmModelInfo) => void;
 }
@@ -40,7 +41,7 @@ function formatSize(bytes: number): string {
 
 export class ModelRow extends Component<ModelRowProps> {
     render() {
-        const {model, selected, starting, status, onChoose} = this.props;
+        const {model, selected, pending, status, onChoose} = this.props;
         const active = model.id === selected;
         const downloading =
             status?.downloading && status.downloadModel === model.id;
@@ -76,7 +77,7 @@ export class ModelRow extends Component<ModelRowProps> {
                 </span>
                 {!model.downloaded && (
                     <span className="model-action">
-                        {downloading || starting === model.id ? (
+                        {downloading || pending === model.id ? (
                             <span>{pct}%</span>
                         ) : (
                             <span>

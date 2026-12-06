@@ -47,6 +47,7 @@ import {
 import {FileTopbar} from "./FileBrowser/FileTopbar";
 import {FileRow} from "./FileBrowser/FileRow";
 import {FileWelcome} from "./FileBrowser/FileWelcome";
+import {LongPressTip} from "./FileBrowser/long-press";
 import "./FileBrowser.scss";
 
 // browser / device flavor is fixed for the whole session
@@ -96,9 +97,6 @@ const byName = (a: FileEntry, b: FileEntry) => a.name.localeCompare(b.name);
 const byDate = (a: FileEntry, b: FileEntry) =>
     (a.mtime?.getTime() ?? 0) - (b.mtime?.getTime() ?? 0);
 
-const LONG_PRESS_MS = 500;
-const LONG_PRESS_SLOP = 10;
-const TOOLTIP_MS = 2600;
 const TOOLTIP_GAP = 6;
 const TOOLTIP_EDGE = 8;
 
@@ -121,11 +119,13 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
     // mobile: id of the picked scoped-storage root
     private rootFolderId: string | null = null;
 
-    private pressTimer: ReturnType<typeof setTimeout> | null = null;
-    private tipTimer: ReturnType<typeof setTimeout> | null = null;
-    private pressOrigin = {x: 0, y: 0};
-    // a long press is followed by a click on release; open nothing in that case
-    private suppressOpen = false;
+    // the long-press tooltip gesture: timers and the suppress-open flag live
+    // in the controller, the bubbles state stays here
+    private press = new LongPressTip({
+        showTip: (tip) => this.setState({tip}),
+        hideTip: () => this.hideTip(),
+        open: (name) => void this.openEntry(name),
+    });
 
     componentDidMount() {
         // capture phase: the list scrolls itself, so a scroll does not bubble
@@ -140,8 +140,7 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         window.removeEventListener("resize", this.hideTip);
         document.removeEventListener("pointerdown", this.onDocumentPress);
         this.unwatchFolder?.();
-        this.cancelTimer("pressTimer");
-        this.cancelTimer("tipTimer");
+        this.press.dispose();
     }
 
     // restore the library root and the view settings from the previous session
@@ -457,73 +456,31 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         void this.goUp();
     };
 
-    // stop a pending timer and clear its slot
-    private cancelTimer(timer: "pressTimer" | "tipTimer") {
-        if (this[timer] !== null) {
-            clearTimeout(this[timer]);
-            this[timer] = null;
-        }
-    }
-
     private onDocumentPress = () => {
         // any new press dismisses a visible tooltip; the press itself still works
         this.hideTip();
     };
 
     private hideTip = () => {
-        this.cancelTimer("tipTimer");
+        this.press.cancelTip();
         if (this.state.tip) this.setState({tip: null});
     };
 
     private beginPress = (e: PointerEvent, name: string) => {
-        // touch and pen only: with a mouse the native `title` tooltip covers it,
-        // and a held mouse button would otherwise pop the bubble by accident
-        if (e.pointerType === "mouse") return;
-        this.cancelTimer("pressTimer");
-        this.suppressOpen = false;
-        this.pressOrigin = {x: e.clientX, y: e.clientY};
-        const row = e.currentTarget as HTMLElement;
-        this.pressTimer = setTimeout(() => {
-            this.pressTimer = null;
-            this.suppressOpen = true;
-            const rect = row.getBoundingClientRect();
-            this.cancelTimer("tipTimer");
-            this.setState({
-                tip: {
-                    name,
-                    left: rect.left,
-                    right: rect.right,
-                    top: rect.top,
-                    bottom: rect.bottom,
-                },
-            });
-            this.tipTimer = setTimeout(this.hideTip, TOOLTIP_MS);
-        }, LONG_PRESS_MS);
+        this.press.begin(e, name);
     };
 
     // moving the finger cancels the press: this is a scroll, not a long press
     private trackPress = (e: PointerEvent) => {
-        if (this.pressTimer === null) return;
-        if (
-            Math.abs(e.clientX - this.pressOrigin.x) > LONG_PRESS_SLOP ||
-            Math.abs(e.clientY - this.pressOrigin.y) > LONG_PRESS_SLOP
-        ) {
-            this.cancelTimer("pressTimer");
-        }
+        this.press.track(e);
     };
 
     private endPress = () => {
-        this.cancelTimer("pressTimer");
+        this.press.end();
     };
 
     private openRow = (name: string) => {
-        if (this.suppressOpen) {
-            // release after a long press: keep the tooltip, open nothing
-            this.suppressOpen = false;
-            return;
-        }
-        this.hideTip();
-        void this.openEntry(name);
+        this.press.openRow(name);
     };
 
     // clamp the bubble into the viewport and flip it above the row near the

@@ -62,7 +62,8 @@ upstream Tauri template and is not maintained; prefer this file and
     │       ├── FileBrowser/
     │       │   ├── FileTopbar.tsx  library top bar (folder picker, path, sorts)
     │       │   ├── FileRow.tsx     one library row (icon, name, size · date meta)
-    │       │   └── FileWelcome.tsx empty state before a root is picked
+    │       │   ├── FileWelcome.tsx empty state before a root is picked
+    │       │   └── long-press.ts   long-press tooltip controller (timers, suppress-open)
     │       ├── FileBrowser.scss / .mobile.scss
     │       ├── ReaderControls.tsx  flow toggle, typography, background, model
     │       ├── ReaderControls.scss / .mobile.scss
@@ -71,6 +72,9 @@ upstream Tauri template and is not maintained; prefer this file and
     │       │   └── ModelRow.tsx    one row of the model list (name, size, progress)
     │       ├── ModelPicker.scss / .mobile.scss
     │       ├── SelectionActions.tsx  AI selection menu + streaming panel
+    │       ├── SelectionActions/
+    │       │   ├── SelectionMenu.tsx  floating action menu over a selection
+    │       │   └── ResultPanel.tsx    streaming result panel (drag, lang chips)
     │       ├── SelectionActions.scss / .mobile.scss
     │       ├── BookReader.tsx      reader shell: parse book, choose engine, chrome
     │       ├── BookReader.scss / .mobile.scss
@@ -121,7 +125,7 @@ owned by the host user.
 | Single test | `BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/<name>.mjs` |
 | Rust check | `docker compose run --rm --no-deps ereader cargo check` |
 | Android release | `make android-release` (models are not bundled; the picker downloads one on first start) |
-| Linux bundles | `make linux-release` (AppImage + deb + rpm), or `make appimage` / `make deb` / `make rpm` |
+| Linux bundles | `make linux-release` (AppImage + deb + rpm), or `make linux-release-appimage` / `linux-release-deb` / `linux-release-rpm` |
 | Clean build output | `make clean-build` (keeps `node_modules`), `make clean` (also removes it) |
 
 Notes:
@@ -258,6 +262,13 @@ session state:
 ### Seamless engine (`BookReader/SeamlessReader.tsx`)
 
 The default reading engine. Hard-won details — do not simplify them:
+
+- `mount()` keeps the windowing machine as one mount-scoped closure context
+  (`fillChain`, `pending`, `fillEpoch`, `lastSelfWrite`, `lastScrollTop`,
+  `lastDirection`): per-mount state shared by the fill, maintain, restore
+  and cleanup paths. Only the content-event wiring was extracted into
+  `wireContentEvents()` — it talks just to the container, the disposers and
+  the props. Do not hoist the machine's variables into instance fields.
 
 - The DOM contains one contiguous range `[first..last]` of sections inside
   `.book-flow`. Sections are appended below or prepended above with **exact**
@@ -591,7 +602,8 @@ pnpm test:e2e
 ### Linux release bundles
 
 - `make linux-release` builds the AppImage, deb and rpm in one go;
-  `make appimage`, `make deb` and `make rpm` build a single bundle. All of
+  `make linux-release-appimage`, `linux-release-deb` and `linux-release-rpm`
+  build a single bundle. All of
   them run `cargo tauri build --bundles …` inside the `ereader` container.
 - Output lands in `ereader/src-tauri/target/release/bundle/`. The container
   builds as root, so the Makefile chowns the bundles back to the host user
