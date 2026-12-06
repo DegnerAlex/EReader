@@ -58,11 +58,17 @@ upstream Tauri template and is not maintained; prefer this file and
     │   ├── App.dark.scss           dark palette
     │   ├── App.mobile.scss         mobile palette + breakpoints
     │   └── components/
-    │       ├── FileBrowser.tsx     library list, sorting, navigation
+    │       ├── FileBrowser.tsx     library: folders, file tree, sorting, book opening
+    │       ├── FileBrowser/
+    │       │   ├── FileTopbar.tsx  library top bar (folder picker, path, sorts)
+    │       │   ├── FileRow.tsx     one library row (icon, name, size · date meta)
+    │       │   └── FileWelcome.tsx empty state before a root is picked
     │       ├── FileBrowser.scss / .mobile.scss
     │       ├── ReaderControls.tsx  flow toggle, typography, background, model
     │       ├── ReaderControls.scss / .mobile.scss
     │       ├── ModelPicker.tsx     model choice + download progress dialog
+    │       ├── ModelPicker/
+    │       │   └── ModelRow.tsx    one row of the model list (name, size, progress)
     │       ├── ModelPicker.scss / .mobile.scss
     │       ├── SelectionActions.tsx  AI selection menu + streaming panel
     │       ├── SelectionActions.scss / .mobile.scss
@@ -71,6 +77,10 @@ upstream Tauri template and is not maintained; prefer this file and
     │       ├── BookReader/
     │       │   ├── SeamlessReader.tsx   continuous scroll engine
     │       │   ├── PaginatedReader.tsx  foliate paginator wrapper
+    │       │   ├── SelectionRunner.ts   AI actions over a selection (stream, rerun, cancel)
+    │       │   ├── ReaderTopbar.tsx     reader top bar (back, TOC toggle, settings)
+    │       │   ├── TocPanel.tsx         floating table of contents
+    │       │   ├── ReaderFooter.tsx     progress bar footer
     │       │   ├── section-dom.ts       section HTML -> DOM + BookSection type
     │       │   ├── flow-metrics.ts      pure fraction/locate/section math
     │       │   ├── background.ts        reading background resolver
@@ -127,6 +137,11 @@ Notes:
   webview.
 - `docker compose run` may print warnings about orphaned `run-*` containers;
   they are harmless.
+- The `ereader` dev image ships Noto fonts (`fonts-noto-core`,
+  `fonts-noto-cjk`): the AI panel answers in the languages of
+  `TRANSLATE_LANGUAGES`, and the base image's DejaVu alone cannot render
+  Devanagari/CJK — those answers showed up blank or as tofu boxes. The Linux
+  bundles and Android use the host/system fonts instead.
 
 ---
 
@@ -134,39 +149,62 @@ Notes:
 
 ### App shell (`src/App.tsx`)
 
-Single class component holding all screen state. There are no hooks; the
-project uses `preact/compat` and class components throughout.
+Single class component that only switches between the two screens. There
+are no hooks; the project uses `preact/compat` and class components throughout.
 
 Key state:
 
 ```
-folder, folderName, entries, session, toc, tocOpen, controlsOpen,
-progress, flowMode, textScale, lineHeight, readingBackground,
-savedPosition, loading, error, nameSort, dateSort, deepScan
+session, error, llmModel
 ```
+
+Everything else lives in the screens: the library (folders, file tree,
+sorting, opening books) in `FileBrowser`, the reading session in
+`BookReader`, the model choice in `ModelPicker`.
 
 Behaviour:
 
 - `session !== null` renders `BookReader`; otherwise `FileBrowser`.
-- Opening a book:
+- `FileBrowser` hands over a fully read session
+  (`{name, data, positionKey}`) through `onOpenBook`; the shell only stores
+  it. The position key is computed there:
   - desktop key = absolute path (`/books/name.epub`);
-  - mobile key = `<rootFolderId>/<relative path>`;
-  - reads the saved position from the store, reads the file bytes, then sets
-    `session`.
-- `handleRelocate` updates the footer percent and debounces the position save
-  (1500 ms). `closeBook` saves immediately.
-- Moving between folders must never change the picked library root. Only
-  `pickFolder` writes `folder` on desktop; mobile mirrors the SAF handle into
-  `folderHandle`.
+  - mobile key = `<rootFolderId>/<relative path>`.
+- `closeBook` only clears `session` (and closes the model picker): the
+  position save and the LLM teardown happen in `BookReader`'s unmount.
+- The Android hardware-back handler lives in `BookReader` (its lifetime is
+  the session): while the reader is mounted, back closes the book; without
+  the handler `MainActivity` moves the task to the background.
+- `FileBrowser` unmounts while a book is open and rebuilds its state from
+  the store on return (folder, sorts, deep scan are all persisted).
+
+### Library (`FileBrowser.tsx`)
+
+Owns the whole library domain end to end:
+
+- Restores the library root on mount (desktop `getFolder`, mobile
+  `getFolderHandle`), plus the name/date sorts and `deepScan`.
+- Folder picking: desktop uses the native dialog, mobile the SAF document
+  tree picker (`pickFolder` + `saveFolderHandle`, the old handle is
+  forgotten). Moving between folders must never change the picked library
+  root; only `pickFolder` writes it.
+- Listing and watching: `loadFolder` reads a directory (desktop entries are
+  enriched with size/mtime via `stat`), `componentDidUpdate` watches the
+  current folder with `watchImmediate` (desktop only — SAF trees have no
+  change notifications) and debounces reloads (300 ms).
 - Deep scan = queue-based recursive walk of the tree, eBooks only.
 - Sorting is tri-state: `off -> asc -> desc`; name and date sorts are
-  mutually exclusive; folders always come first.
+  mutually exclusive; folders always come first. `applySorting` takes the
+  sort keys explicitly — preact's `setState` does not update `this.state`
+  until the next render.
+- Opening an entry: directories navigate; an ebook is read here (plain
+  `readFile` or `scopedReadFile`) and handed to the shell as a complete
+  session through `onOpenBook({name, data, positionKey})`.
 
-### Library list (`FileBrowser.tsx`)
+Each row is two lines: the full name on top (it wraps, never ellipsized)
+and a `size · YYYY.MM.DD HH:MM` line below. A folder without stat data keeps
+a single line. The leading icon is 2.4rem so it spans both lines.
 
-- Each entry is two lines: the full name on top (it wraps, never ellipsized)
-  and a `size · YYYY.MM.DD HH:MM` line below. A folder without stat data keeps
-  a single line. The leading icon is 2.4rem so it spans both lines.
 - The row classes are `.file-row-name` / `.file-row-meta`, **not**
   `.file-name` / `.file-meta`: Bulma defines its own `.file-name` (file-upload
   widget) with `white-space: nowrap`, `text-overflow: ellipsis` and `1em` side
@@ -183,15 +221,25 @@ Behaviour:
 
 ### Reader shell (`src/components/BookReader.tsx`)
 
-Owns only the chrome and the engine choice:
+Owns the whole reading session — the chrome, the engine choice and the
+session state:
 
 - Parses the book once with foliate's `makeBook(new File(...))`.
+- Restores the persisted preferences (textScale, lineHeight,
+  readingBackground via `normalizeBackground`, tocOpen, translateLang) and
+  the saved position (`getReadingPosition(session.positionKey)`) in
+  `restoreSessionState()`. The engines mount only after that promise
+  resolves (`positionLoaded` gate): they read `savedPosition` and the
+  typography at mount, a later update would not restore the position.
 - `paginated = fixedLayout || flowMode === "paginated"`.
 - Renders exactly one engine:
   - `<SeamlessReader ... />` or `<PaginatedReader ... />`.
 - Keeps `fraction` from the last `onRelocate` and passes it as
   `initialFraction` when an engine mounts. Engine switch is
   unmount/mount, not an in-place reconfiguration.
+- Owns the position lifecycle: `handleRelocate` updates the footer percent
+  and debounces the save (1500 ms); the unmount flushes the pending save
+  (`closeBook` in App only clears the session).
 - Exposes `ReaderEngineHandle` (`go(direction)`, `goTo(href)`) from the active
   engine for keyboard, TOC and footer commands.
 - Keyboard: `Escape` closes the book, `ArrowLeft/ArrowRight` call `go(-1|1)`.
@@ -266,9 +314,28 @@ The default reading engine. Hard-won details — do not simplify them:
   `BookReader` forwards it, `App` only does `setState(patch)` — do not add
   per-control callbacks to `App` again.
 - `flowMode` is session state (not persisted); the model button stays a plain
-  callback because the picker dialog is owned by `App`.
+  callback because the reader strip does not own the picker dialog.
+
+### Model picker (`ModelPicker.tsx`)
+
+- The dialog owns the model choice end to end: it restores the saved model
+  (`getLlmModel`), validates it against `llmStatus` (a stale id falls back to
+  the first real model), persists the selection (`saveLlmModel`) and opens
+  itself on the first start when the selected model is not downloaded.
+- `App` keeps no `modelPickerOpen` state. It holds a `createRef<ModelPicker>`
+  handle: the reader toolbar button calls `open()`, `closeBook` calls
+  `close()` (the dialog belongs to the reader session). The effective model
+  id flows back through one `onModelChange` callback into `App` state
+  (`llmModel`), which the reader engines consume — the picker renders `null`
+  while closed but stays mounted, so the restore runs on every start.
 
 ### AI selection chrome (`SelectionActions.tsx`)
+
+- The AI action logic lives in `BookReader/SelectionRunner.ts`: a plain
+  class owning the request sequencing, the panel-open rerun rule and the
+  streamed-text accumulation. `BookReader` wires it through a deps object
+  (getters read the *current* state — it may lag a running stream) and only
+  mirrors `aiResult`/`selection` patches into its own state.
 
 - The floating menu clamps into the window (`fitMenu` measures after render).
 - The result panel is **bottom-anchored**: a long answer grows upward, a

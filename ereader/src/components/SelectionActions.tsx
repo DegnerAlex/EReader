@@ -68,19 +68,50 @@ interface SelectionActionsState {
 
 // languages offered in the translate popup (keep the list short for the
 // 1-2B models)
+// Target languages for the AI selection actions. The models do not publish
+// an official language list (Gemma 3 trains on 140+ languages, Gemma 2
+// enumerates none), so this is the curated set both models translate
+// reliably — the English-primary Gemma 2 2B is the limiter; everything here
+// is a high-resource language for both training sets.
 export const TRANSLATE_LANGUAGES = [
+    // Germanic
     "English",
-    "Russian",
     "German",
+    "Dutch",
+    "Swedish",
+    "Norwegian",
+    "Danish",
+    // Romance
     "French",
     "Spanish",
+    "Catalan",
     "Italian",
-    "Ukrainian",
-    "Polish",
     "Portuguese",
+    "Romanian",
+    // Slavic
+    "Czech",
+    "Slovak",
+    "Polish",
+    "Ukrainian",
+    "Russian",
+    "Bulgarian",
+    "Serbian",
+    "Croatian",
+    // other European
+    "Greek",
+    "Hungarian",
+    "Finnish",
     "Turkish",
+    // Middle East / South Asia
+    "Arabic",
+    "Hebrew",
+    "Hindi",
+    // Asia-Pacific
+    "Indonesian",
+    "Vietnamese",
     "Chinese",
     "Japanese",
+    "Korean",
 ];
 
 const ACTIONS: Array<{action: LlmActionName; label: string; icon: JSX.Element}> = [
@@ -96,9 +127,16 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
     private headRef: HTMLDivElement | null = null;
     private dragState: {dx: number; dy: number} | null = null;
     private panelSize: {w: number; h: number} = {w: 0, h: 0};
+    // pending re-measure frame; cancelled on unmount and when a newer
+    // selection supersedes it
+    private fitFrame = 0;
 
     componentDidMount() {
         this.fitMenu();
+    }
+
+    componentWillUnmount() {
+        cancelAnimationFrame(this.fitFrame);
     }
 
     componentDidUpdate(prev: SelectionActionsProps) {
@@ -107,7 +145,9 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
             if (this.state.adjust.dx !== 0 || this.state.adjust.dy !== 0) {
                 this.setState({adjust: {dx: 0, dy: 0}});
             }
-            requestAnimationFrame(() => this.fitMenu());
+            // supersede a pending frame instead of stacking extra measures
+            cancelAnimationFrame(this.fitFrame);
+            this.fitFrame = requestAnimationFrame(() => this.fitMenu());
         }
         // collapse the language chips when the panel switches action/goes away
         const prevAction = prev.result?.action ?? null;
@@ -196,6 +236,73 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
         if (dx !== this.state.adjust.dx || dy !== this.state.adjust.dy) {
             this.setState({adjust: {dx, dy}});
         }
+    }
+
+    // panel style: dragged position (or the CSS anchor) plus the body
+    // typography synced to the book text. Inside the sheet breakpoints the
+    // horizontal anchor stays in the stylesheet (equal side insets), so only
+    // the vertical position is set inline.
+    private panelStyle(): JSX.CSSProperties | undefined {
+        const style: Record<string, string> = {
+            "--ai-body-size": `${16 * this.props.textScale}px`,
+            "--ai-body-line": String(this.props.lineHeight),
+        };
+        if (this.state.pos) {
+            if (this.isSheetBreakpoint()) {
+                style.bottom = `${this.state.pos.y}px`;
+                style.top = "auto";
+            } else {
+                style.left = `${this.state.pos.x}px`;
+                style.bottom = `${this.state.pos.y}px`;
+                style.right = "auto";
+                style.top = "auto";
+            }
+            // never let the top edge leave the window when the answer grows
+            style.maxHeight = `${Math.max(120, window.innerHeight - this.state.pos.y - 8)}px`;
+        }
+        return style as JSX.CSSProperties;
+    }
+
+    private handleCopy = (text: string) => {
+        void (async () => {
+            try {
+                await writeText(text);
+            } catch (e) {
+                console.error("copy failed:", e);
+            } finally {
+                this.props.onDismiss();
+            }
+        })();
+    };
+
+    private handleSearch = (text: string) => {
+        void openUrl(
+            "https://duckduckgo.com/?q=" + encodeURIComponent(text.trim()),
+        )
+            .catch((e) => console.error("search failed:", e))
+            .finally(() => this.props.onDismiss());
+    };
+
+    private menuStyle(selection: SelectionInfo): JSX.CSSProperties {
+        const {adjust} = this.state;
+        const shift = `translate(${adjust.dx}px, ${adjust.dy}px)`;
+        const half = 75; // approx half the popup width, keeps it on screen
+        const x = Math.min(
+            Math.max(selection.left + selection.width / 2, half + MENU_MARGIN),
+            window.innerWidth - half - MENU_MARGIN,
+        );
+        // the vertical popup is ~5 rows (~210px): prefer above the selection,
+        // but only when it actually fits above; otherwise drop it below and
+        // let fitMenu() clamp the result into the window
+        const estHeight = 220;
+        const base = selection.top > estHeight
+            ? {top: `${Math.max(MENU_MARGIN, selection.top - MENU_MARGIN)}px`, transform: "translate(-50%, -100%)"}
+            : {top: `${selection.bottom + MENU_MARGIN}px`, transform: "translate(-50%, 0)"};
+        return {
+            left: `${x}px`,
+            ...base,
+            transform: `${base.transform} ${shift}`,
+        } as JSX.CSSProperties;
     }
 
     render() {
@@ -305,71 +412,5 @@ export class SelectionActions extends Component<SelectionActionsProps, Selection
                 )}
             </>
         );
-    }
-
-    // panel style: dragged position (or the CSS anchor) plus the body
-    // typography synced to the book text. Inside the sheet breakpoints the
-    // horizontal anchor stays in the stylesheet (equal side insets), so only
-    // the vertical position is set inline.
-    private panelStyle(): JSX.CSSProperties | undefined {
-        const style: Record<string, string> = {
-            "--ai-body-size": `${16 * this.props.textScale}px`,
-            "--ai-body-line": String(this.props.lineHeight),
-        };
-        if (this.state.pos) {
-            if (this.isSheetBreakpoint()) {
-                style.bottom = `${this.state.pos.y}px`;
-                style.top = "auto";
-            } else {
-                style.left = `${this.state.pos.x}px`;
-                style.bottom = `${this.state.pos.y}px`;
-                style.right = "auto";
-                style.top = "auto";
-            }
-            // never let the top edge leave the window when the answer grows
-            style.maxHeight = `${Math.max(120, window.innerHeight - this.state.pos.y - 8)}px`;
-        }
-        return style as JSX.CSSProperties;
-    }
-
-    private handleCopy = (text: string) => {        void (async () => {
-            try {
-                await writeText(text);
-            } catch (e) {
-                console.error("copy failed:", e);
-            } finally {
-                this.props.onDismiss();
-            }
-        })();
-    };
-
-    private handleSearch = (text: string) => {
-        void openUrl(
-            "https://duckduckgo.com/?q=" + encodeURIComponent(text.trim()),
-        )
-            .catch((e) => console.error("search failed:", e))
-            .finally(() => this.props.onDismiss());
-    };
-
-    private menuStyle(selection: SelectionInfo): JSX.CSSProperties {
-        const {adjust} = this.state;
-        const shift = `translate(${adjust.dx}px, ${adjust.dy}px)`;
-        const half = 75; // approx half the popup width, keeps it on screen
-        const x = Math.min(
-            Math.max(selection.left + selection.width / 2, half + MENU_MARGIN),
-            window.innerWidth - half - MENU_MARGIN,
-        );
-        // the vertical popup is ~5 rows (~210px): prefer above the selection,
-        // but only when it actually fits above; otherwise drop it below and
-        // let fitMenu() clamp the result into the window
-        const estHeight = 220;
-        const base = selection.top > estHeight
-            ? {top: `${Math.max(MENU_MARGIN, selection.top - MENU_MARGIN)}px`, transform: "translate(-50%, -100%)"}
-            : {top: `${selection.bottom + MENU_MARGIN}px`, transform: "translate(-50%, 0)"};
-        return {
-            left: `${x}px`,
-            ...base,
-            transform: `${base.transform} ${shift}`,
-        } as JSX.CSSProperties;
     }
 }

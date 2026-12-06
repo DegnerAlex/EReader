@@ -12,32 +12,40 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Screen 2 shell: parses the book, chooses an engine and renders the chrome
-// (toolbar, table of contents, footer). The reading engines themselves live
-// in ./BookReader/SeamlessReader and ./BookReader/PaginatedReader.
+// Screen 2 shell: owns the whole reading session. It parses the book, loads
+// the persisted preferences and the saved position, chooses an engine and
+// renders the chrome (toolbar, table of contents, controls, footer). The
+// reading engines themselves live in ./BookReader/SeamlessReader and
+// ./BookReader/PaginatedReader, the AI selection actions in
+// ./BookReader/SelectionRunner, and the chrome pieces in ./BookReader/*.
 
 import {Component, createRef} from "preact/compat";
-import {
-    Button,
-    Menu,
-    Navbar,
-    Progress,
-} from "react-bulma-components";
-import {
-    FaChevronLeft,
-    FaGear,
-    FaListUl,
-} from "react-icons/fa6";
-import type {FlatTocItem, TocItem} from "./books";
-import {flattenToc} from "./books";
-import type {ReadingPosition} from "../settings";
 import {ReaderControls} from "./ReaderControls";
 import type {ReaderControlsValues} from "./ReaderControls";
-import {SelectionActions} from "./SelectionActions";
+import {SelectionActions, TRANSLATE_LANGUAGES} from "./SelectionActions";
 import {SeamlessReader} from "./BookReader/SeamlessReader";
 import {PaginatedReader} from "./BookReader/PaginatedReader";
-import type {AiResult, LlmActionName, SelectionInfo} from "./BookReader/llm";
-import {cancelLlm, runLlm} from "./BookReader/llm";
+import {ReaderTopbar} from "./BookReader/ReaderTopbar";
+import {TocPanel} from "./BookReader/TocPanel";
+import {ReaderFooter} from "./BookReader/ReaderFooter";
+import {SelectionRunner} from "./BookReader/SelectionRunner";
+import {normalizeBackground} from "./BookReader/background";
+import type {AiResult, SelectionInfo} from "./BookReader/llm";
+import {cancelLlm} from "./BookReader/llm";
+import type {FlatTocItem, TocItem} from "./books";
+import {flattenToc} from "./books";
+import {
+    getLineHeight,
+    getReadingBackground,
+    getReadingPosition,
+    getTextScale,
+    getTocOpen,
+    getTranslateLang,
+    saveReadingPosition,
+    saveTocOpen,
+    saveTranslateLang,
+    type ReadingPosition,
+} from "../settings";
 import "./BookReader.scss";
 
 export type FlowMode = "scrolled" | "paginated";
@@ -60,28 +68,19 @@ export interface ReaderEngineHandle {
     goTo(href: string): void;
 }
 
+// one open reading session, handed over by the library screen; positionKey
+// is the storage key the position is loaded and saved under
+export interface ReadingSession {
+    name: string;
+    data: Uint8Array;
+    positionKey: string;
+}
+
 interface BookReaderProps {
-    session: { name: string; data: Uint8Array };
-    savedPosition: ReadingPosition | null;
-    toc: FlatTocItem[];
-    tocOpen: boolean;
-    controlsOpen: boolean;
-    flowMode: FlowMode;
-    textScale: number;
-    lineHeight: number;
-    readingBackground: string;
-    progress: number;
-    translateLang: string;
+    session: ReadingSession;
     llmModel: string;
     onOpenModelPicker: () => void;
-    onTranslateLang: (lang: string) => void;
-    onToggleToc: () => void;
-    onToggleControls: () => void;
     onClose: () => void;
-    // the control strip owns its actions; BookReader only forwards the patch
-    onControlsChange: (patch: Partial<ReaderControlsValues>) => void;
-    onLoaded: (toc: FlatTocItem[]) => void;
-    onRelocate: (detail: LocationDetail) => void;
     onError: (message: string) => void;
 }
 
@@ -91,29 +90,128 @@ interface BookReaderState {
     // finished text selection the AI popup floats over
     selection: SelectionInfo | null;
     aiResult: AiResult | null;
+    // ── reading-session state, owned by the reader ──
+    toc: FlatTocItem[];
+    tocOpen: boolean;
+    controlsOpen: boolean;
+    flowMode: FlowMode;
+    textScale: number;
+    lineHeight: number;
+    readingBackground: string;
+    translateLang: string;
+    progress: number;
+    savedPosition: ReadingPosition | null;
+    // the engines read savedPosition and the preferences at mount, so they
+    // only render once the persisted values have been loaded
+    positionLoaded: boolean;
 }
 
+// a persisted numeric preference is accepted only inside its range
+const inRange = (value: number | null, min: number, max: number): number | null =>
+    value != null && value >= min && value <= max ? value : null;
+
 export class BookReader extends Component<BookReaderProps, BookReaderState> {
-    state: BookReaderState = {book: null, fixedLayout: false, selection: null, aiResult: null};
+    state: BookReaderState = {
+        book: null,
+        fixedLayout: false,
+        selection: null,
+        aiResult: null,
+        toc: [],
+        tocOpen: false,
+        controlsOpen: false,
+        flowMode: "scrolled",
+        textScale: 1,
+        lineHeight: 1.6,
+        readingBackground: "#ffffff",
+        translateLang: "English",
+        progress: 0,
+        savedPosition: null,
+        positionLoaded: false,
+    };
 
     private _disposed = false;
     private seamlessRef = createRef<SeamlessReader>();
     private paginatedRef = createRef<PaginatedReader>();
     // last known reading fraction, handed to the next engine on a mode switch
     private fraction = 0;
+    // where the position is stored and what is currently saved in it
+    // (field initializers run after super(), so props are available)
+    private positionKey = this.props.session.positionKey;
+    private position: ReadingPosition = {};
+    private positionSaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+    // the AI actions over a selection: the runner owns the stream handling,
+    // the reader only mirrors its results into the state
+    private runner = new SelectionRunner({
+        translateLang: () => this.state.translateLang,
+        llmModel: () => this.props.llmModel,
+        currentSelection: () => this.state.selection,
+        currentResult: () => this.state.aiResult,
+        patchResult: (result) => this.setState({aiResult: result}),
+        setSelection: (info) => this.setState({selection: info}),
+        disposed: () => this._disposed,
+    });
 
     componentDidMount() {
         document.addEventListener("keydown", this.onKey);
+        // hardware back on Android: the reader is open, so back closes the
+        // book. Without the handler the native side moves the task to the
+        // background (MainActivity checks for the function's existence).
+        (window as any).__androidBackHandler = () => {
+            this.props.onClose();
+            return true;
+        };
+        void this.restoreSessionState();
         this.parseBook();
     }
 
     componentWillUnmount() {
         this._disposed = true;
         document.removeEventListener("keydown", this.onKey);
+        delete (window as any).__androidBackHandler;
+        clearTimeout(this.positionSaveTimer);
+        // flush the pending debounced save: closing the book must not lose
+        // the last position
+        void saveReadingPosition(this.positionKey, this.position);
         // stop a running generation: the backend would otherwise keep the
         // model busy (CPU/RAM) and block the next request
         if (this.state.aiResult?.loading) void cancelLlm();
     }
+
+    // the reader owns its session state: restore the persisted preferences
+    // and the saved position before the engines mount (they read both at
+    // mount, a later update would not restore the position)
+    private restoreSessionState = async () => {
+        const [position, textScale, lineHeight, background, tocOpen, lang] =
+            await Promise.all([
+                getReadingPosition(this.positionKey).catch((e) => {
+                    this.fail("getReadingPosition: " + String(e));
+                    return null;
+                }),
+                getTextScale().catch(() => null),
+                getLineHeight().catch(() => null),
+                getReadingBackground().catch(() => null),
+                getTocOpen().catch(() => null),
+                getTranslateLang().catch(() => null),
+            ]);
+        if (this._disposed) return;
+        const scale = inRange(textScale, 0.5, 3);
+        const height = inRange(lineHeight, 1.0, 3.0);
+        this.setState({
+            savedPosition: position ?? null,
+            positionLoaded: true,
+            ...(scale && {textScale: scale}),
+            ...(height && {lineHeight: height}),
+            ...(background && {
+                // older builds stored the panel preset as a surface token;
+                // migrate it in memory so the panel swatch lights up
+                readingBackground: normalizeBackground(background),
+            }),
+            ...(tocOpen != null && {tocOpen}),
+            // only accept languages the picker actually offers
+            ...(lang && TRANSLATE_LANGUAGES.includes(lang) && {translateLang: lang}),
+        });
+    };
 
     private parseBook() {
         const session = this.props.session;
@@ -127,8 +225,11 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                 const isMobiLike = !!parsed.mobi;
                 const fixedLayout =
                     parsed.rendition?.layout === "pre-paginated" && !isMobiLike;
-                this.setState({book: parsed, fixedLayout});
-                this.props.onLoaded(flattenToc((parsed.toc ?? []) as TocItem[]));
+                this.setState({
+                    book: parsed,
+                    fixedLayout,
+                    toc: flattenToc((parsed.toc ?? []) as TocItem[]),
+                });
             } catch (e) {
                 if (!this._disposed) this.fail("parseBook: " + String((e as Error)?.stack ?? e));
             }
@@ -136,11 +237,11 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     }
 
     private get paginated() {
-        return this.state.fixedLayout || this.props.flowMode === "paginated";
+        return this.state.fixedLayout || this.state.flowMode === "paginated";
     }
 
     // commands (TOC, footer, keyboard) always go to the active engine
-    private get engine(): ReaderEngineHandle | null {
+    private get engine() {
         return this.paginated ? this.paginatedRef.current : this.seamlessRef.current;
     }
 
@@ -150,116 +251,55 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
 
     private handleRelocate = (detail: LocationDetail) => {
         if (typeof detail.fraction === "number") this.fraction = detail.fraction;
-        this.props.onRelocate(detail);
+        this.setState({
+            progress: Math.round((detail.fraction ?? 0) * 100),
+        });
+        this.position = {
+            cfi: detail.cfi ?? this.position.cfi,
+            fraction: detail.fraction ?? this.position.fraction,
+        };
+        clearTimeout(this.positionSaveTimer);
+        this.positionSaveTimer = setTimeout(() => {
+            if (this.positionKey) {
+                void saveReadingPosition(this.positionKey, this.position);
+            }
+        }, 1500);
     };
 
     private handleContentClick = () => {
-        if (this.props.controlsOpen) this.props.onToggleControls();
+        if (this.state.controlsOpen) this.toggleControls();
         // a click anywhere in the content (outside the panel itself) closes
         // the floating table of contents
-        if (this.props.tocOpen) this.props.onToggleToc();
+        if (this.state.tocOpen) this.toggleToc();
     };
 
-    // ── selection actions (on-device LLM) ───────────────────────────────
-
-    private runSeq = 0;
-    // the text the open result panel is working on: language changes and
-    // panel-open re-runs act on this, not on the current DOM selection
-    private lastSelection: SelectionInfo | null = null;
-
-    private handleSelection = (info: SelectionInfo | null) => {
-        const {aiResult} = this.state;
-        // while a result panel is open, a new selection immediately reruns
-        // the same action on the new text (e.g. translating paragraphs one
-        // after another without touching the menu again)
-        if (info && aiResult && info.text.trim()) {
-            this.runAction(aiResult.action, info);
-            return;
-        }
-        this.setState({selection: info});
+    private toggleToc = () => {
+        const next = !this.state.tocOpen;
+        this.setState({tocOpen: next});
+        void saveTocOpen(next);
     };
 
-    private runAction = (action: LlmActionName, from?: SelectionInfo, lang?: string) => {
-        const sel = from ?? this.state.selection;
-        if (!sel) return;
-        const seq = ++this.runSeq;
-        this.lastSelection = sel;
-        // no explicit cancel here: llm_generate already supersedes a running
-        // request (the backend bumps its generation counter). An extra
-        // cancel could arrive after the new request started and kill it.
-        const targetLang = lang ?? this.props.translateLang;
-        this.setState({selection: null, aiResult: {action, text: "", loading: true, error: null}});
-        void (async () => {
-            // accumulate locally: this.state can lag behind the stream.
-            // The backend trims the final text (llm.rs `out.trim()`), so
-            // live whitespace handling must match it or the panel height
-            // visibly jumps the moment generation finishes
-            let acc = "";
-            let pendingWs = "";
-            const applyPiece = (piece: string) => {
-                // drop the model's leading whitespace before the first
-                // visible character (it would render as blank lines and
-                // then collapse away at done)
-                if (!acc && !pendingWs) {
-                    piece = piece.replace(/^\s+/, "");
-                    if (!piece) return;
-                }
-                // hold back a trailing whitespace run: it only becomes real
-                // text if a non-whitespace token follows, otherwise the
-                // final trim would remove it
-                const visible = piece.replace(/\s+$/, "");
-                const ws = piece.slice(visible.length);
-                acc += pendingWs + visible;
-                pendingWs = ws;
-            };
-            try {
-                await runLlm(action, sel.text, (event) => {
-                    if (this._disposed || seq !== this.runSeq) return;
-                    if (event.type === "token") {
-                        applyPiece(event.text);
-                        this.setState({aiResult: {action, text: acc, loading: true, error: null}});
-                    } else if (event.type === "done") {
-                        // the backend already trims: identical to what the
-                        // stream showed, so the panel never reflows here
-                        this.setState({aiResult: {action, text: acc || event.text, loading: false, error: null}});
-                    } else if (event.type === "error") {
-                        if (/cancelled/i.test(event.message)) {
-                            this.setState({aiResult: null});
-                        } else {
-                            this.setState({aiResult: {action, text: "", loading: false, error: event.message}});
-                        }
-                    } else if (event.type === "status") {
-                        // first start: the model downloads right in the panel
-                        if (event.phase === "download") {
-                            const pct = event.progress != null
-                                ? ` ${Math.round(event.progress * 100)}%`
-                                : "";
-                            this.setState({aiResult: {action, text: `Downloading model…${pct}`, loading: true, error: null}});
-                        } else {
-                            this.setState({aiResult: {action, text: "", loading: true, error: null}});
-                        }
-                    }
-                }, targetLang, this.props.llmModel);
-            } catch (e) {
-                if (this._disposed || seq !== this.runSeq) return;
-                this.setState({
-                    aiResult: {action, text: "", loading: false, error: String((e as Error)?.message ?? e)},
-                });
-            }
-        })();
+    private toggleControls = () => {
+        this.setState({controlsOpen: !this.state.controlsOpen});
+    };
+
+    // the strip clamps and persists its settings; the session only takes the
+    // resulting values
+    private handleControlsChange = (patch: Partial<ReaderControlsValues>) => {
+        this.setState(patch);
     };
 
     private changeTranslateLang = (lang: string) => {
-        this.props.onTranslateLang(lang);
+        this.setState({translateLang: lang});
+        void saveTranslateLang(lang);
         // rerun whatever the open panel is showing in the new language
-        if (this.state.aiResult && this.lastSelection) {
-            this.runAction(this.state.aiResult.action, this.lastSelection, lang);
+        if (this.state.aiResult && this.runner.lastSelection) {
+            this.runner.run(this.state.aiResult.action, this.runner.lastSelection, lang);
         }
     };
 
-    private closeResult = () => {
-        if (this.state.aiResult?.loading) void cancelLlm();
-        this.setState({aiResult: null});
+    private dismissSelection = () => {
+        this.setState({selection: null});
     };
 
     private onKey = (e: KeyboardEvent) => {
@@ -267,11 +307,11 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             e.preventDefault();
             // Escape peels overlays first: AI panel, selection popup, book
             if (this.state.aiResult) {
-                this.closeResult();
+                this.runner.close();
                 return;
             }
             if (this.state.selection) {
-                this.setState({selection: null});
+                this.dismissSelection();
                 return;
             }
             this.props.onClose();
@@ -283,18 +323,23 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         this.engine?.goTo(href);
     };
 
-    componentDidUpdate(prev: BookReaderProps) {
+    private handleTocClick = (item: FlatTocItem) => {
+        this.goTo(item.href);
+    };
+
+    componentDidUpdate(_prevProps: BookReaderProps, prevState: BookReaderState) {
         // an engine switch moves the selection DOM-wise; the floating menu
         // would point at a stale spot
-        if (prev.flowMode !== this.props.flowMode && this.state.selection) {
-            this.setState({selection: null});
+        if (prevState.flowMode !== this.state.flowMode && this.state.selection) {
+            this.dismissSelection();
         }
     }
 
     render() {
+        const {session, llmModel, onOpenModelPicker} = this.props;
         const {
-            session,
-            savedPosition,
+            book,
+            fixedLayout,
             toc,
             tocOpen,
             controlsOpen,
@@ -303,68 +348,33 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             lineHeight,
             readingBackground,
             progress,
-            onToggleToc,
-            onToggleControls,
-            onClose,
-            onControlsChange,
-        } = this.props;
-        const {book, fixedLayout} = this.state;
+            positionLoaded,
+        } = this.state;
         const engineProps = {
             book,
-            savedPosition,
+            savedPosition: this.state.savedPosition,
             initialFraction: this.fraction,
             textScale,
             lineHeight,
             readingBackground,
             onRelocate: this.handleRelocate,
             onContentClick: this.handleContentClick,
-            onSelection: this.handleSelection,
+            onSelection: this.runner.handleSelection,
             selectionMenuOpen: !!this.state.selection,
             overlayOpen: tocOpen || controlsOpen,
             onError: this.fail,
         };
         return (
             <>
-                <Navbar className="topbar topbar-plain">
-                    <Navbar.Brand>
-                        <Navbar.Item renderAs="div">
-                            <Button
-                                size="small"
-                                className="back-btn"
-                                title="Back to files"
-                                onClick={onClose}
-                            >
-                                <FaChevronLeft/>
-                            </Button>
-                        </Navbar.Item>
-                        <Navbar.Item renderAs="div">
-                            <Button
-                                size="small"
-                                color={tocOpen ? "primary" : undefined}
-                                className="toc-toggle"
-                                title={tocOpen ? "Hide table of contents" : "Show table of contents"}
-                                onClick={onToggleToc}
-                                disabled={!toc.length}
-                            >
-                                <FaListUl/>
-                            </Button>
-                        </Navbar.Item>
-                    </Navbar.Brand>
-                    <div className="book-title" title={session.name}>
-                        {session.name}
-                    </div>
-                    <Navbar.Item renderAs="div" className="gear-slot">
-                        <Button
-                            size="small"
-                            color={controlsOpen ? "primary" : undefined}
-                            className="gear-btn"
-                            title={controlsOpen ? "Hide settings" : "Show settings"}
-                            onClick={onToggleControls}
-                        >
-                            <FaGear/>
-                        </Button>
-                    </Navbar.Item>
-                </Navbar>
+                <ReaderTopbar
+                    bookTitle={session.name}
+                    tocCount={toc.length}
+                    tocOpen={tocOpen}
+                    controlsOpen={controlsOpen}
+                    onBack={this.props.onClose}
+                    onToggleToc={this.toggleToc}
+                    onToggleControls={this.toggleControls}
+                />
 
                 {controlsOpen && (
                     <div className="topbar-row2">
@@ -373,32 +383,16 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                             textScale={textScale}
                             lineHeight={lineHeight}
                             readingBackground={readingBackground}
-                            llmModel={this.props.llmModel}
-                            onOpenModelPicker={this.props.onOpenModelPicker}
-                            onChange={onControlsChange}
+                            llmModel={llmModel}
+                            onOpenModelPicker={onOpenModelPicker}
+                            onChange={this.handleControlsChange}
                         />
                     </div>
                 )}
 
                 <div className={"reader" + (fixedLayout ? " fixed-full" : "")}>
-                    {tocOpen && (
-                        <aside className="toc-panel">
-                            <Menu>
-                                <Menu.List>
-                                    {toc.map((item, i) => (
-                                        <Menu.List.Item
-                                            key={i}
-                                            style={{paddingLeft: `${(item.depth + 1) * 12}px`}}
-                                            onClick={() => this.goTo(item.href)}
-                                        >
-                                            {item.label}
-                                        </Menu.List.Item>
-                                    ))}
-                                </Menu.List>
-                            </Menu>
-                        </aside>
-                    )}
-                    {book &&
+                    {tocOpen && <TocPanel toc={toc} onTocClick={this.handleTocClick}/>}
+                    {book && positionLoaded &&
                         (this.paginated ? (
                             <PaginatedReader
                                 key={`paginated:${session.name}`}
@@ -415,30 +409,18 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                         ))}
                 </div>
 
-                {!fixedLayout && (
-                    <footer className="reader-footer">
-                        <div className="progress-wrap">
-                            <Progress
-                                className="reader-progress"
-                                color="primary"
-                                max={100}
-                                value={progress}
-                            />
-                            <span className="reader-percent">{progress}%</span>
-                        </div>
-                    </footer>
-                )}
+                {!fixedLayout && <ReaderFooter progress={progress}/>}
 
                 <SelectionActions
                     selection={this.state.selection}
                     result={this.state.aiResult}
-                    translateLang={this.props.translateLang}
-                    textScale={this.props.textScale}
-                    lineHeight={this.props.lineHeight}
-                    onAction={this.runAction}
-                    onCloseResult={this.closeResult}
+                    translateLang={this.state.translateLang}
+                    textScale={textScale}
+                    lineHeight={lineHeight}
+                    onAction={this.runner.run}
+                    onCloseResult={this.runner.close}
                     onTranslateLang={this.changeTranslateLang}
-                    onDismiss={() => this.setState({selection: null})}
+                    onDismiss={this.dismissSelection}
                 />
             </>
         );

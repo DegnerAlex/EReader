@@ -129,3 +129,14 @@ ENV SPIRV_HEADERS_DIR=/usr/local/share/cmake/SPIRV-Headers
 # HOST's default browser instead of failing silently inside the container.
 RUN apt-get update && apt-get install -y xdg-utils && rm -rf /var/lib/apt/lists/*
 
+# Reading fonts: the AI panel answers in the languages of
+# TRANSLATE_LANGUAGES, and DejaVu (the only base-image font family) cannot
+# render Devanagari, CJK or the Arabic/Hebrew scripts — those answers showed
+# up blank/tofu. fonts-noto-core covers Devanagari, Arabic, Hebrew, Thai and
+# friends, fonts-noto-cjk covers Chinese, Japanese and Korean. Keep this
+# layer late: everything above stays cacheable.
+RUN apt-get update && apt-get install -y \
+    fonts-noto-core \
+    fonts-noto-cjk && \
+    rm -rf /var/lib/apt/lists/*
+

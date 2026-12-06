@@ -15,25 +15,29 @@
  */
 
 // On-device LLM model picker. Opened on the first start (no GGUF downloaded
-// yet) and from the reader toolbar. Selecting a model persists it as the
-// default; a model that is not on disk is downloaded in the background and
-// the row shows the download progress.
+// yet) and from the reader toolbar. The dialog owns the model choice end to
+// end: it restores the saved model, validates it against the backend status,
+// persists the selection and downloads a missing GGUF while the row shows
+// the progress. The app shell only mirrors the effective model id (through
+// onModelChange) and can open/close the dialog through the ref handle.
 
 import {Component} from "preact/compat";
-import {Progress} from "react-bulma-components";
-import {FaCheck, FaDownload, FaMicrochip} from "react-icons/fa6";
+import {FaMicrochip} from "react-icons/fa6";
 import type {LlmModelInfo, LlmStatus} from "./BookReader/llm";
-import {llmStatus, prepareLlm} from "./BookReader/llm";
+import {DEFAULT_LLM_MODEL, llmStatus, prepareLlm} from "./BookReader/llm";
+import {getLlmModel, saveLlmModel} from "../settings";
+import {ModelRow} from "./ModelPicker/ModelRow";
 import "./ModelPicker.scss";
 
 interface ModelPickerProps {
-    open: boolean;
+    /** the app shell's mirror of the effective model id (highlights the row) */
     selected: string;
-    onSelect: (id: string) => void;
-    onClose: () => void;
+    /** fired for every effective model change: restore, fallback, user pick */
+    onModelChange: (id: string) => void;
 }
 
 interface ModelPickerState {
+    open: boolean;
     status: LlmStatus | null;
     error: string | null;
     // download requested from this panel; tracked so progress is visible
@@ -41,31 +45,69 @@ interface ModelPickerState {
     starting: string | null;
 }
 
-function formatSize(bytes: number): string {
-    const gb = bytes / 1_000_000_000;
-    return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`;
-}
-
 export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
-    state: ModelPickerState = {status: null, error: null, waiting: null, starting: null};
+    state: ModelPickerState = {
+        open: false,
+        status: null,
+        error: null,
+        waiting: null,
+        starting: null,
+    };
 
     private timer: ReturnType<typeof setInterval> | undefined;
     private refreshing = false;
 
     componentDidMount() {
-        if (this.props.open) this.start();
-    }
-
-    componentDidUpdate(prev: ModelPickerProps) {
-        if (prev.open !== this.props.open) {
-            if (this.props.open) this.start();
-            else this.stop();
-        }
+        void this.init();
     }
 
     componentWillUnmount() {
         this.stop();
     }
+
+    // ── imperative handle for the app shell ─────────────────────────────
+
+    // the reader toolbar model button opens the dialog
+    open() {
+        this.setState({open: true});
+        this.start();
+    }
+
+    // closing a book tears the reader session down; the dialog belongs to it
+    close = () => {
+        this.stop();
+        this.setState({waiting: null, open: false});
+    };
+
+    // restore the chosen model; if it is not on disk yet, open the picker so
+    // the first start asks which model to download and use
+    private init = async () => {
+        let model = DEFAULT_LLM_MODEL;
+        try {
+            const saved = await getLlmModel();
+            if (saved) model = saved;
+        } catch {
+            // store unavailable: keep the default
+        }
+        this.props.onModelChange(model);
+        try {
+            const status = await llmStatus();
+            // prime the rows so the dialog never shows an empty list on open
+            this.setState({status, error: status.error});
+            // a stale/unknown id from an older build falls back to a real model
+            if (status.models.length && !status.models.some((item) => item.id === model)) {
+                model = status.models[0].id;
+                this.props.onModelChange(model);
+                void saveLlmModel(model);
+            }
+            const selectedDownloaded = status.models.some(
+                (item) => item.id === model && item.downloaded,
+            );
+            if (!selectedDownloaded) this.open();
+        } catch (e) {
+            console.error("llm_status failed", e);
+        }
+    };
 
     private start() {
         this.stop();
@@ -79,22 +121,25 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
     }
 
     private refresh = async () => {
-        if (this.refreshing || !this.props.open) return;
+        // no pre-await open check: start() fires refresh right after
+        // setState({open: true}) and preact has not applied the state yet.
+        // The in-flight result is dropped below if the dialog closed since.
+        if (this.refreshing) return;
         this.refreshing = true;
         try {
             const status = await llmStatus();
-            if (!this.props.open) return;
+            if (!this.state.open) return;
             // the download started from this panel finished: dismiss it
             if (this.state.waiting && status.models.some(
                 (item) => item.id === this.state.waiting && item.downloaded,
             )) {
                 this.setState({waiting: null});
-                this.props.onClose();
+                this.close();
                 return;
             }
             this.setState({status, error: status.error});
         } catch (e) {
-            if (this.props.open) {
+            if (this.state.open) {
                 this.setState({error: String((e as Error)?.message ?? e)});
             }
         } finally {
@@ -103,9 +148,11 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
     };
 
     private choose = (model: LlmModelInfo) => {
-        this.props.onSelect(model.id);
+        // the picker persists its own setting; the app only mirrors the id
+        this.props.onModelChange(model.id);
+        void saveLlmModel(model.id);
         if (model.downloaded) {
-            this.dismiss();
+            this.close();
             return;
         }
         // already downloading: just make sure the progress row is visible
@@ -125,19 +172,13 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         }
     };
 
-    private dismiss = () => {
-        this.stop();
-        this.setState({waiting: null});
-        this.props.onClose();
-    };
-
     render() {
-        const {open, selected} = this.props;
-        const {status, error, starting} = this.state;
+        const {selected} = this.props;
+        const {open, status, error, starting} = this.state;
         if (!open) return null;
         const models = status?.models ?? [];
         return (
-            <div className="model-picker-overlay" role="presentation" onClick={this.dismiss}>
+            <div className="model-picker-overlay" role="presentation" onClick={this.close}>
                 <div
                     className="model-picker"
                     role="dialog"
@@ -155,54 +196,16 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
                         {!status && !error && (
                             <div className="model-placeholder">Checking installed models…</div>
                         )}
-                        {models.map((model) => {
-                            const active = model.id === selected;
-                            const downloading =
-                                status?.downloading && status.downloadModel === model.id;
-                            const progress = downloading ? status?.downloadProgress ?? 0 : 0;
-                            return (
-                                <button
-                                    key={model.id}
-                                    type="button"
-                                    className={"model-row" + (active ? " active" : "")}
-                                    onClick={() => this.choose(model)}
-                                >
-                                    <span className="model-radio" aria-hidden="true">
-                                        {active ? <FaCheck/> : null}
-                                    </span>
-                                    <span className="model-body">
-                                        <span className="model-name-line">
-                                            <span className="model-name">{model.name}</span>
-                                            <span className="model-size">{formatSize(model.sizeBytes)}</span>
-                                        </span>
-                                        <span className="model-description">{model.description}</span>
-                                        {downloading && (
-                                            <span className="model-progress">
-                                                <Progress
-                                                    color="primary"
-                                                    max={1}
-                                                    value={progress}
-                                                />
-                                                <span className="model-progress-text">
-                                                    Downloading {Math.round(progress * 100)}%
-                                                </span>
-                                            </span>
-                                        )}
-                                    </span>
-                                    {!model.downloaded && (
-                                        <span className="model-action">
-                                            {downloading || starting === model.id ? (
-                                                <span>{Math.round(progress * 100)}%</span>
-                                            ) : (
-                                                <span>
-                                                    <FaDownload/> Get
-                                                </span>
-                                            )}
-                                        </span>
-                                    )}
-                                </button>
-                            );
-                        })}
+                        {models.map((model) => (
+                            <ModelRow
+                                key={model.id}
+                                model={model}
+                                selected={selected}
+                                starting={starting}
+                                status={status}
+                                onChoose={this.choose}
+                            />
+                        ))}
                     </div>
 
                     {error && <div className="model-picker-error">{error}</div>}
