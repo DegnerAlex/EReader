@@ -123,6 +123,34 @@ the only network access in the whole app is the one-time model download.
 - Fixed-layout books (CBZ) are detected automatically and always use the
   paginated engine, so every page is shown pixel-accurate.
 
+## Supported platforms
+
+### Android
+
+| | |
+| --- | --- |
+| Minimum version | Android 7.0 (API 24) |
+| Target API | 37 |
+| ABIs | `aarch64` (arm64-v8a), `armv7` (armeabi-v7a), `i686` (x86), `x86_64` |
+| GPU offload | Vulkan on the 64-bit ABIs (`aarch64`, `x86_64`); the 32-bit builds run CPU-only |
+
+- The release `apk` is universal: one file covers all four ABIs.
+- The `.aab` bundle is the same build for Google Play uploads.
+- Edge-to-edge layout for both orientations; the hardware back button is
+  wired to the app.
+
+### Linux (x86_64)
+
+| Package | Fits |
+| --- | --- |
+| `.AppImage` | Any glibc distro — download, `chmod +x`, run |
+| `.deb` | Debian, Ubuntu, Mint and derivatives |
+| `.rpm` | Fedora, openSUSE, RHEL and derivatives |
+
+- GPU offload uses Vulkan; machines without Vulkan drivers fall back to the
+  CPU automatically.
+- No packaging-format-specific services: the app is self-contained.
+
 ## Download
 
 Grab the latest build from the
