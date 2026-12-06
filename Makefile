@@ -84,8 +84,10 @@ GUARD_VERSION = test -n "$(VERSION)" || { echo "version not found in $(TAURI_CON
 RELEASE_ASSETS := ereader/src-tauri/target/release/bundle/appimage/ereader_$(VERSION)_amd64.AppImage \
                   ereader/src-tauri/target/release/bundle/deb/ereader_$(VERSION)_amd64.deb \
                   ereader/src-tauri/target/release/bundle/rpm/ereader-$(VERSION)-1.x86_64.rpm
-# optional: the Android APK from `make android-release`
+# optional Android artifacts from `make android-release`: the APK for direct
+# installation and the AAB (App Bundle) for the Google Play upload
 RELEASE_APK := ereader/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+RELEASE_AAB := ereader/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
 
 .PHONY: android-init android-release linux-release \
 	clean clean-build clean-bundles release release-create release-upload \
@@ -190,7 +192,8 @@ clean-build:
 #
 # Create the release (tag v<version>, notes generated from the commits):
 #     make release-create
-# Upload the built bundles (AppImage, deb, rpm) to an existing release:
+# Upload the built bundles (AppImage, deb, rpm, APK, AAB) to an existing
+# release:
 #     make release-upload
 # Both at once:
 #     make release
@@ -223,7 +226,8 @@ release-create:
 			--verify-tag; \
 	fi
 
-# upload the built bundles (AppImage, deb, rpm) and, if present, the APK
+# upload the built bundles (AppImage, deb, rpm) and, if present, the Android
+# APK and AAB
 release-upload:
 	@$(GUARD_VERSION)
 	@missing=; for f in $(RELEASE_ASSETS); do \
@@ -234,6 +238,7 @@ release-upload:
 	fi
 	@assets="$(RELEASE_ASSETS)"; \
 	if [ -f "$(RELEASE_APK)" ]; then assets="$$assets $(RELEASE_APK)"; fi; \
+	if [ -f "$(RELEASE_AAB)" ]; then assets="$$assets $(RELEASE_AAB)"; fi; \
 	echo "uploading: $$assets"; \
 	gh release upload "$(RELEASE_TAG)" $$assets --clobber
 
