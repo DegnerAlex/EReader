@@ -18,24 +18,11 @@
 @mixin mobile-overrides {
   // Mobile overrides: the result panel (translation popup) turns into a
   // bottom sheet with equal side insets; the selection menu stays a compact
-  // near-selection popup clamped by fitMenu(). Both orientations.
-
-  @media (orientation: portrait) and (max-width: 500px) {
+  // near-selection popup clamped by fitMenu().
+  html.mobile {
     .ai-result {
       // equal side insets; vertical drag sets top/bottom inline only, so the
       // horizontal anchor stays in the stylesheet
-      left: 8px;
-      right: 8px;
-      bottom: 0;
-      width: auto;
-      max-height: calc(100vh - 16px);
-      max-height: calc(100dvh - 16px);
-      border-radius: 16px;
-    }
-  }
-
-  @media (orientation: landscape) and (max-height: 500px) {
-    .ai-result {
       left: 8px;
       right: 8px;
       bottom: 0;

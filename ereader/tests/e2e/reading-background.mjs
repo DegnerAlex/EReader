@@ -115,8 +115,7 @@ const activeSwatch = (page) =>
 // 4. mobile portrait: the panel preset is the tinted surface, not white
 {
   const page = await browser.newPage({ viewport: { width: 400, height: 800 } });
-  await page.addInitScript(() => document.documentElement.classList.add("mobile"));
-  await page.addInitScript(stubScript());
+  await page.addInitScript(stubScript({ mobile: true }));
   await openApp(page);
   await page.click(".file-row");
   await page.waitForSelector(".book-flow", { timeout: 30000 });
@@ -147,8 +146,7 @@ const activeSwatch = (page) =>
 // 5. mobile landscape uses the same tinted surface
 {
   const page = await browser.newPage({ viewport: { width: 800, height: 400 } });
-  await page.addInitScript(() => document.documentElement.classList.add("mobile"));
-  await page.addInitScript(stubScript());
+  await page.addInitScript(stubScript({ mobile: true }));
   await openApp(page);
   await page.click(".file-row");
   await page.waitForSelector(".book-flow", { timeout: 30000 });

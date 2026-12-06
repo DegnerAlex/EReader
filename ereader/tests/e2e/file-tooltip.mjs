@@ -36,7 +36,9 @@ const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
 page.on("pageerror", (e) =>
   check.fail("pageerror: " + String(e.stack ?? e).slice(0, 200)),
 );
-await page.addInitScript(stubScript({ folder: "/lib", dirs }));
+// the touch long press runs on a mobile platform: the stub reports
+// "android", so the mobile row styles (no text selection/callout) apply
+await page.addInitScript(stubScript({ folder: "/lib", dirs, mobile: true }));
 await openApp(page);
 
 // pointer events are synthesised with pointerType "touch": the handler only

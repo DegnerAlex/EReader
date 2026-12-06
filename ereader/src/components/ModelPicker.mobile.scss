@@ -16,28 +16,29 @@
 // emitted last by the component stylesheet (mixin), so these rules
 // come after the base ones and win the cascade at equal specificity
 @mixin mobile-overrides {
-  @media (orientation: portrait) and (max-width: 500px),
-    (orientation: landscape) and (max-height: 500px) {
-    html .model-picker-overlay {
+  // mobile layout devices (phones and tablets, every resolution): the
+  // picker docks to the bottom edge like a bottom sheet
+  html.mobile {
+    .model-picker-overlay {
       align-items: flex-end;
       padding: 0;
     }
 
-    html .model-picker {
+    .model-picker {
       width: 100%;
       max-height: 92vh;
       border-radius: 1.25rem 1.25rem 0 0;
     }
 
-    html .model-picker-head {
+    .model-picker-head {
       padding: 0.9rem 1rem 0.6rem;
     }
 
-    html .model-list {
+    .model-list {
       padding: 0 0.75rem 0.8rem;
     }
 
-    html .model-row {
+    .model-row {
       padding: 0.65rem;
     }
   }

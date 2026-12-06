@@ -16,13 +16,11 @@
 // emitted last by the component stylesheet (mixin), so these rules
 // come after the base ones and win the cascade at equal specificity
 @mixin mobile-overrides {
-  // mobile phones, both orientations (portrait: width up to 500px,
-  // landscape: height up to 500px): the title sits in the middle of the
-  // free space between the toc button and the gear, i.e. exactly on the
-  // line connecting them
-  @media (orientation: portrait) and (max-width: 500px),
-    (orientation: landscape) and (max-height: 500px) {
-    html .navbar.topbar {
+  // mobile layout devices (phones and tablets, every resolution): the
+  // title sits in the middle of the free space between the toc button and
+  // the gear, i.e. exactly on the line connecting them
+  html.mobile {
+    .navbar.topbar {
       display: flex;
       align-items: center;
       gap: 0.5rem;

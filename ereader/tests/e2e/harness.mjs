@@ -46,8 +46,10 @@ export function stubScript({
   saved = {},
   track = false,
   llmDownloaded = true,
+  /** platform:os|platform reply; "android" adds the mobile layout class */
+  mobile = false,
 } = {}) {
-  const config = JSON.stringify({ folder, entries, dirs, saved, track, llmDownloaded });
+  const config = JSON.stringify({ folder, entries, dirs, saved, track, llmDownloaded, mobile });
   return `(() => {
     const cfg = ${config};
     const initial = new Map([
@@ -86,6 +88,11 @@ export function stubScript({
     ];
     window.__clipboardWrites = [];
     window.__openedUrls = [];
+    // the os plugin injects the platform synchronously before page scripts;
+    // the frontend keys the mobile layout class to it
+    window.__TAURI_OS_PLUGIN_INTERNALS__ = {
+      platform: cfg.mobile ? "android" : "linux",
+    };
     window.__TAURI_INTERNALS__ = {
       metadata: {},
       transformCallback: (cb) => {
@@ -94,6 +101,11 @@ export function stubScript({
         return id;
       },
       invoke: async (cmd, args = {}) => {
+        if (cmd === "plugin:os|platform") {
+          // unreachable in practice: the os plugin exposes the platform
+          // synchronously via __TAURI_OS_PLUGIN_INTERNALS__ (set below)
+          return cfg.mobile ? "android" : "linux";
+        }
         if (cmd.includes("store|load")) {
           const rid = 100;
           stores.set(rid, new Map(initial));

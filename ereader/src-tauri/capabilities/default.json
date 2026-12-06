@@ -47,6 +47,7 @@
         }
       ]
     },
-    "clipboard-manager:allow-write-text"
+    "clipboard-manager:allow-write-text",
+    "os:allow-platform"
   ]
 }

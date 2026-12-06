@@ -13,14 +13,26 @@
 // limitations under the License.
 
 import { render } from "preact";
+import { platform } from "@tauri-apps/plugin-os";
 import App from "./App";
 import { isMobile } from "./storage";
 
 import "bulma/css/bulma.min.css";
 import "./App.scss";
 
-// mobile devices tint the panels toward the accent; desktop keeps the
-// neutral surfaces
-if (isMobile()) document.documentElement.classList.add("mobile");
+// The mobile layout is a platform property, not a screen-size property:
+// every Android/iOS device gets it at any resolution — phones and 10-inch
+// tablets alike — while the desktop never does, not even in a narrow
+// window. The platform comes from Tauri (the os plugin injects it
+// synchronously before any script runs); without Tauri (tests, a plain
+// browser) the user-agent decides.
+try {
+    const p = platform();
+    if (p === "android" || p === "ios") {
+        document.documentElement.classList.add("mobile");
+    }
+} catch {
+    if (isMobile()) document.documentElement.classList.add("mobile");
+}
 
 render(<App />, document.getElementById("root")!);

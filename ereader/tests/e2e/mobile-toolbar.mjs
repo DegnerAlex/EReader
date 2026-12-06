@@ -39,6 +39,7 @@ for (const viewport of VIEWPORTS) {
         "reading:/books/Lee_Child_-Jack_Reacher_01_-_Killing_Floor_v5_0.epub":
           { fraction: 0.02 },
       },
+      mobile: true,
     }),
   );
   await openApp(page);

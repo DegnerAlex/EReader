@@ -56,7 +56,7 @@ upstream Tauri template and is not maintained; prefer this file and
     │   ├── storage.ts              mobile SAF wrappers + isMobile()
     │   ├── App.scss                M3 tokens, global layout
     │   ├── App.dark.scss           dark palette
-    │   ├── App.mobile.scss         mobile palette + breakpoints
+    │   ├── App.mobile.scss         mobile palette (html.mobile)
     │   └── components/
     │       ├── FileBrowser.tsx     library: folders, file tree, sorting, book opening
     │       ├── FileBrowser/
@@ -369,8 +369,14 @@ The default reading engine. Hard-won details — do not simplify them:
 
 ### Mobile storage (`src/storage.ts`)
 
-- `isMobile()` checks the user agent for Android/iPhone/iPad; `main.tsx` adds
-  `html.mobile`.
+- The mobile layout is a **platform** property, not a screen-size property.
+  `main.tsx` asks Tauri (`@tauri-apps/plugin-os`, `platform()`) and adds
+  `html.mobile` for android/ios — so phones AND 10-inch tablets get the
+  mobile styles at any resolution, and the desktop never does, even in a
+  narrow window. Without Tauri (tests, plain browser) it falls back to the
+  UA-based `isMobile()`.
+- `storage.ts`'s `isMobile()` still drives the storage APIs (SAF vs plain
+  paths); it is UA-based and stays synchronous.
 - Desktop uses `@tauri-apps/plugin-dialog` + `@tauri-apps/plugin-fs` with plain
   paths.
 - Mobile uses `plugin:scoped-storage|*` (`pick_folder`, `read_dir`,
@@ -430,9 +436,10 @@ not do it casually; the user has lost saved state this way before.
   variables do not cross into the paginator iframes. Older settings stored a
   surface/panel token and are migrated in memory (`normalizeBackground`).
   `reading-background` covers it.
-- Mobile styling must cover **both** orientations:
-  - portrait: `@media (orientation: portrait) and (max-width: 500px)`
-  - landscape: `@media (orientation: landscape) and (max-height: 500px)`
+- Mobile styles are keyed to the `html.mobile` class (platform via Tauri,
+  see above), NOT to media queries: no breakpoints anywhere. The overrides
+  just nest under `html.mobile { ... }` and win the cascade through the
+  extra class.
 - Panels are compact on mobile; avoid oversized paddings.
 - UI text is English. Dates in the file list are numeric:
   `YYYY.MM.DD HH:MM`.

@@ -14,30 +14,21 @@
  * limitations under the License.
  */
 
-// phones in portrait: width up to 500px
-@media (orientation: portrait) and (max-width: 500px) {
-  html:root {
-    // the mobile palette, expressed directly through the surface tokens
-    --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
-    --md-surface: color-mix(in srgb, #fef7ff 26%, #fefefe);
-    // the "Panel color" reading preset follows the tinted surface, so the
-    // reading area matches the app instead of turning plain white
-    --md-reading-panel: var(--md-surface);
-    // the top bar / bottom panel colors, as before the tint experiment
-    --md-color-panel-top: #fef7ff;
-    --md-color-panel-bottom: #fefefe;
-  }
+// The mobile palette. The mobile layout is a platform property, not a
+// screen-size property: `main.tsx` adds the `mobile` class when Tauri
+// reports android/ios, so EVERY mobile device gets these tokens at any
+// resolution (phones and 10-inch tablets alike) and the desktop never
+// does — not even in a narrow window. The surfaces are tinted toward the
+// accent, so the app blends with the Android system bars instead of
+// floating white on top of them.
+html.mobile {
+  // the mobile palette, expressed directly through the surface tokens
+  --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
+  --md-surface: color-mix(in srgb, #fef7ff 26%, #fefefe);
+  // the "Panel color" reading preset follows the tinted surface, so the
+  // reading area matches the app instead of turning plain white
+  --md-reading-panel: var(--md-surface);
+  // the top bar / bottom panel colors, as before the tint experiment
+  --md-color-panel-top: #fef7ff;
+  --md-color-panel-bottom: #fefefe;
 }
-
-// phones in landscape: height up to 500px (tablets stay on the desktop
-// palette)
-@media (orientation: landscape) and (max-height: 500px) {
-  html:root {
-    --md-surface-container: color-mix(in srgb, #fef7ff 56%, #fefefe);
-    --md-surface: color-mix(in srgb, #fef7ff 26%, #fefefe);
-    --md-reading-panel: var(--md-surface);
-    --md-color-panel-top: #fef7ff;
-    --md-color-panel-bottom: #fefefe;
-  }
-}
-

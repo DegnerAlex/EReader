@@ -42,6 +42,9 @@ tauri-plugin-store = "2.5.1"# mobile (Android SAF / iOS): user-approved folder a
 tauri-plugin-scoped-storage = "1.5.2"
 # selection popup: copy the selected text to the system clipboard
 tauri-plugin-clipboard-manager = "2"
+# platform detection (android / ios / linux / ...): the mobile layout is
+# keyed to the platform, not the screen size
+tauri-plugin-os = "2"
 # blocking HTTP client for the first-start LLM model download (pure rustls,
 # no OpenSSL — works on desktop and Android alike)
 ureq = "2"
