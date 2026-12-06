@@ -38,6 +38,28 @@ interface FileTopbarProps {
 }
 
 export class FileTopbar extends Component<FileTopbarProps> {
+    // both sort toggles share the tri-state shape: the active fill, the
+    // direction caret and the matching title for each state
+    private sortButton(
+        label: string,
+        dir: SortDir,
+        titles: [string, string, string],
+        onClick: () => void,
+    ) {
+        return (
+            <Button
+                size="small"
+                className={"sort-btn" + (dir !== "off" ? " is-primary" : "")}
+                title={dir === "off" ? titles[0] : dir === "asc" ? titles[1] : titles[2]}
+                onClick={onClick}
+            >
+                {label}
+                {dir === "asc" && <FaCaretUp />}
+                {dir === "desc" && <FaCaretDown />}
+            </Button>
+        );
+    }
+
     render() {
         const {
             folderDisplay,
@@ -71,38 +93,18 @@ export class FileTopbar extends Component<FileTopbarProps> {
                         {folderDisplay ?? "No folder selected"}
                     </Navbar.Item>
                     <Navbar.Item renderAs="div" className="sort-slot">
-                        <Button
-                            size="small"
-                            className={"sort-btn" + (nameSort !== "off" ? " is-primary" : "")}
-                            title={
-                                nameSort === "off"
-                                    ? "Sort by name"
-                                    : nameSort === "asc"
-                                        ? "Sorted by name, ascending"
-                                        : "Sorted by name, descending"
-                            }
-                            onClick={onCycleNameSort}
-                        >
-                            Name
-                            {nameSort === "asc" && <FaCaretUp />}
-                            {nameSort === "desc" && <FaCaretDown />}
-                        </Button>
-                        <Button
-                            size="small"
-                            className={"sort-btn" + (dateSort !== "off" ? " is-primary" : "")}
-                            title={
-                                dateSort === "off"
-                                    ? "Sort by modification date"
-                                    : dateSort === "asc"
-                                        ? "Sorted by date, oldest first"
-                                        : "Sorted by date, newest first"
-                            }
-                            onClick={onCycleDateSort}
-                        >
-                            Modified
-                            {dateSort === "asc" && <FaCaretUp />}
-                            {dateSort === "desc" && <FaCaretDown />}
-                        </Button>
+                        {this.sortButton(
+                            "Name",
+                            nameSort,
+                            ["Sort by name", "Sorted by name, ascending", "Sorted by name, descending"],
+                            onCycleNameSort,
+                        )}
+                        {this.sortButton(
+                            "Modified",
+                            dateSort,
+                            ["Sort by modification date", "Sorted by date, oldest first", "Sorted by date, newest first"],
+                            onCycleDateSort,
+                        )}
                         <Button
                             size="small"
                             className={"sort-btn" + (deepScan ? " is-primary" : "")}

@@ -103,7 +103,7 @@ interface BookReaderState {
     savedPosition: ReadingPosition | null;
     // the engines read savedPosition and the preferences at mount, so they
     // only render once the persisted values have been loaded
-    positionLoaded: boolean;
+    sessionReady: boolean;
 }
 
 // a persisted numeric preference is accepted only inside its range
@@ -126,7 +126,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         translateLang: "English",
         progress: 0,
         savedPosition: null,
-        positionLoaded: false,
+        sessionReady: false,
     };
 
     private _disposed = false;
@@ -199,7 +199,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         const height = inRange(lineHeight, 1.0, 3.0);
         this.setState({
             savedPosition: position ?? null,
-            positionLoaded: true,
+            sessionReady: true,
             ...(scale && {textScale: scale}),
             ...(height && {lineHeight: height}),
             ...(background && {
@@ -348,7 +348,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             lineHeight,
             readingBackground,
             progress,
-            positionLoaded,
+            sessionReady,
         } = this.state;
         const engineProps = {
             book,
@@ -392,7 +392,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
 
                 <div className={"reader" + (fixedLayout ? " fixed-full" : "")}>
                     {tocOpen && <TocPanel toc={toc} onTocClick={this.handleTocClick}/>}
-                    {book && positionLoaded &&
+                    {book && sessionReady &&
                         (this.paginated ? (
                             <PaginatedReader
                                 key={`paginated:${session.name}`}

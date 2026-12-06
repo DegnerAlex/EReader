@@ -53,7 +53,7 @@ export class LongPressTip {
   /** pointerdown on a row; touch and pen only — with a mouse the native
    *  `title` tooltip covers it, and a held mouse button would otherwise pop
    *  the bubble by accident */
-  begin(e: PointerEvent, name: string) {
+  begin = (e: PointerEvent, name: string) => {
     if (e.pointerType === "mouse") return;
     this.cancelPress();
     this.suppressOpen = false;
@@ -73,11 +73,11 @@ export class LongPressTip {
       });
       this.tipTimer = setTimeout(this.deps.hideTip, TOOLTIP_MS);
     }, LONG_PRESS_MS);
-  }
+  };
 
   /** pointermove: moving the finger cancels the press — this is a scroll,
    *  not a long press */
-  track(e: PointerEvent) {
+  track = (e: PointerEvent) => {
     if (this.pressTimer === null) return;
     if (
       Math.abs(e.clientX - this.pressOrigin.x) > LONG_PRESS_SLOP ||
@@ -85,37 +85,37 @@ export class LongPressTip {
     ) {
       this.cancelPress();
     }
-  }
+  };
 
   /** pointerup / cancel / leave */
-  end() {
+  end = () => {
     this.cancelPress();
-  }
+  };
 
   /** click on a row: after a long press this only consumes the suppression
    *  and keeps the tooltip; otherwise the tooltip hides and the row opens */
-  openRow(name: string) {
+  openRow = (name: string) => {
     if (this.suppressOpen) {
       this.suppressOpen = false;
       return;
     }
     this.deps.hideTip();
     this.deps.open(name);
-  }
+  };
 
   /** drop a pending auto-hide timer (the parent hides the bubble itself) */
-  cancelTip() {
+  cancelTip = () => {
     if (this.tipTimer !== null) {
       clearTimeout(this.tipTimer);
       this.tipTimer = null;
     }
-  }
+  };
 
   /** unmount: nothing must fire afterwards */
-  dispose() {
+  dispose = () => {
     this.cancelPress();
     this.cancelTip();
-  }
+  };
 
   private cancelPress() {
     if (this.pressTimer !== null) {

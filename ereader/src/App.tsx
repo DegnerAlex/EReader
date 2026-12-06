@@ -100,12 +100,12 @@ class App extends Component<Record<string, never>, AppState> {
   private closeBook = () => {
     // BookReader saves the position and tears the reading session down in
     // its unmount; the model dialog belongs to the reader session
-    this.pickerRef.current?.close();
+    this.pickerRef.current?.hide();
     this.setState({ session: null });
   };
 
   private openModelPicker = () => {
-    this.pickerRef.current?.open();
+    this.pickerRef.current?.show();
   };
 
   private handleModelChange = (id: string) => {

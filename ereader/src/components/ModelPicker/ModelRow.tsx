@@ -34,6 +34,8 @@ interface ModelRowProps {
     onChoose: (model: LlmModelInfo) => void;
 }
 
+// model sizes are shown in decimal GB/MB (marketing units, like the
+// download pages) — NOT the binary-ladder formatSize used for library files
 function formatSize(bytes: number): string {
     const gb = bytes / 1_000_000_000;
     return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`;

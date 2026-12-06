@@ -116,3 +116,23 @@ export const textScaleCss = (scale: number, lineHeight: number) => `
     a { color: #d0bcff !important; }
   }
 `;
+
+// human-readable byte size for the library rows: B / KB / MB / GB with one
+// decimal below 100
+export const formatSize = (bytes: number) => {
+    const units = ["B", "KB", "MB", "GB"];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024;
+        unit += 1;
+    }
+    const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
+    return `${rounded} ${units[unit]}`;
+};
+
+// numeric date, no words: 2026.12.02 14:07
+export const formatDate = (date: Date) =>
+    `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}.` +
+    `${String(date.getDate()).padStart(2, "0")} ` +
+    `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;

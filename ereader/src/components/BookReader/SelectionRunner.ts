@@ -26,12 +26,20 @@ import {cancelLlm, runLlm} from "./llm";
 // the session values are read at call time: this.state can lag behind a
 // running stream, so they must not be snapshotted at construction
 export interface SelectionRunnerDeps {
+    /** target language of the run; reread per request (the panel can
+     *  switch it while the runner is alive) */
     translateLang(): string;
+    /** the model the generation runs with — the app's mirror of the picker */
     llmModel(): string;
+    /** the selection an action acts on when the caller passes none */
     currentSelection(): SelectionInfo | null;
+    /** the open result panel; drives the panel-open rerun rule */
     currentResult(): AiResult | null;
+    /** replace the result panel content (null closes it) */
     patchResult(result: AiResult | null): void;
+    /** show the selection popup / dismiss it */
     setSelection(selection: SelectionInfo | null): void;
+    /** true once the reader is unmounting: in-flight events are dropped */
     disposed(): boolean;
 }
 

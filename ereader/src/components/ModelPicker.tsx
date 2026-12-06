@@ -68,13 +68,13 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
     // ── imperative handle for the app shell ─────────────────────────────
 
     // the reader toolbar model button opens the dialog
-    open() {
+    show() {
         this.setState({open: true});
         this.start();
     }
 
     // closing a book tears the reader session down; the dialog belongs to it
-    close = () => {
+    hide = () => {
         this.stop();
         this.setState({pending: null, open: false});
     };
@@ -102,7 +102,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
                 this.props.onModelChange(model);
                 void saveLlmModel(model);
             }
-            if (!known?.downloaded) this.open();
+            if (!known?.downloaded) this.show();
         } catch (e) {
             console.error("llm_status failed", e);
         }
@@ -138,7 +138,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
                 (item) => item.id === this.state.pending && item.downloaded,
             )) {
                 this.setState({pending: null});
-                this.close();
+                this.hide();
                 return;
             }
             this.applyStatus(status);
@@ -156,7 +156,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         this.props.onModelChange(model.id);
         void saveLlmModel(model.id);
         if (model.downloaded) {
-            this.close();
+            this.hide();
             return;
         }
         void this.download(model.id);
@@ -181,7 +181,7 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         if (!open) return null;
         const models = status?.models ?? [];
         return (
-            <div className="model-picker-overlay" role="presentation" onClick={this.close}>
+            <div className="model-picker-overlay" role="presentation" onClick={this.hide}>
                 <div
                     className="model-picker"
                     role="dialog"

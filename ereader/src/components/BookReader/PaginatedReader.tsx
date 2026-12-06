@@ -24,8 +24,7 @@ import type {
   ReaderEngineHandle,
 } from "../BookReader";
 import type { SelectionInfo } from "./llm";
-import type { SentenceRange } from "./sentence";
-import { attachLongPress, caretAtPoint, sentenceAt } from "./sentence";
+import {attachLongPress, selectRange, selectSentenceAt, selectionInfo} from "./sentence";
 import { resolveBackground } from "./background";
 // registers the <foliate-view> custom element
 import "foliate-js/view.js";
@@ -233,33 +232,25 @@ export class PaginatedReader
     // selection rects live in the iframe viewport and are translated into
     // main-document coordinates by the frame's offset
     const reportIframeSelection = (win: Window | null = this.docWindow) => {
-      const report = this.props.onSelection;
-      const doc = win?.document;
-      if (!report || !doc) return;
-      const sel = doc.getSelection();
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-        report(null);
-        return;
-      }
-      const text = sel.toString();
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
-      const frame = win?.frameElement as HTMLElement | null;
-      const offset = frame?.getBoundingClientRect();
-      const left = rect.left + (offset?.left ?? 0);
-      const top = rect.top + (offset?.top ?? 0);
-      if (!text.trim() || (!rect.width && !rect.height)) {
-        report(null);
-        return;
-      }
-      report({
-        text,
-        left,
-        top,
-        right: left + rect.width,
-        bottom: top + rect.height,
-        width: rect.width,
-        height: rect.height,
-      });
+      if (!this.props.onSelection || !win) return;
+      this.props.onSelection(
+        selectionInfo(win.document, {
+          translateRect: (rect) => {
+            const frame = win.frameElement as HTMLElement | null;
+            const offset = frame?.getBoundingClientRect();
+            const left = rect.left + (offset?.left ?? 0);
+            const top = rect.top + (offset?.top ?? 0);
+            return {
+              left,
+              top,
+              right: left + rect.width,
+              bottom: top + rect.height,
+              width: rect.width,
+              height: rect.height,
+            };
+          },
+        }),
+      );
     };
     const onIframeContextMenu = (e: Event) => e.preventDefault();
 
@@ -268,17 +259,13 @@ export class PaginatedReader
       if (this.props.selectionMenuOpen || this.props.overlayOpen) return;
       const doc = win?.document;
       if (!doc) return;
-      const sel = doc.getSelection();
-      if (!sel || !sel.isCollapsed) return;
       const link = (e.target as Element).closest?.("a");
       if (link) return;
-      const caret = caretAtPoint(doc, e.clientX, e.clientY);
-      if (!caret) return;
-      const sentence: SentenceRange | null = sentenceAt(doc, caret.node, caret.offset);
-      if (!sentence) return;
-      sel.removeAllRanges();
-      sel.addRange(sentence.range);
-      reportIframeSelection();
+      // report from the frame the selection was made in: a fixed-layout
+      // spread keeps one selection document per frame
+      if (selectSentenceAt(doc, e.clientX, e.clientY)) {
+        reportIframeSelection(win);
+      }
     };
 
     const attachDocListeners = (win: Window | null) => {
@@ -304,11 +291,7 @@ export class PaginatedReader
       disposersFrame.push(
         attachLongPress(win, () => win.document, (sentence) => {
           if (this.props.selectionMenuOpen) return;
-          const doc = win.document;
-          const sel = doc.getSelection();
-          if (!sel) return;
-          sel.removeAllRanges();
-          sel.addRange(sentence.range);
+          selectRange(win.document, sentence.range);
           reportIframeSelection(win);
         }),
       );

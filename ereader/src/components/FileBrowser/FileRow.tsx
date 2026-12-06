@@ -22,37 +22,19 @@
 
 import {Component} from "preact/compat";
 import type {FileEntry} from "../FileBrowser";
-import {iconFor} from "../books";
+import {iconFor, formatSize, formatDate} from "../books";
 
 interface FileRowProps {
     entry: FileEntry;
-    /** the browser's openRow: long-press aware, dismisses the tooltip */
-    onOpen: () => void;
-    /** beginPress: starts the long-press timer for this row */
-    onPressStart: (e: PointerEvent) => void;
-    /** trackPress: cancels the press when the pointer moves away */
+    /** the browser's press controller: long-press aware */
+    onOpen: (name: string) => void;
+    /** begin the long-press timer for this row */
+    onPressStart: (e: PointerEvent, name: string) => void;
+    /** cancel the press when the pointer moves away (scroll) */
     onPressMove: (e: PointerEvent) => void;
-    /** endPress: pointer up / cancel / leave */
+    /** pointer up / cancel / leave */
     onPressEnd: () => void;
 }
-
-function formatSize(bytes: number): string {
-    const units = ["B", "KB", "MB", "GB"];
-    let value = bytes;
-    let unit = 0;
-    while (value >= 1024 && unit < units.length - 1) {
-        value /= 1024;
-        unit += 1;
-    }
-    const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
-    return `${rounded} ${units[unit]}`;
-}
-
-// numeric date, no words: 2026.12.02 14:07
-const formatDate = (date: Date) =>
-    `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}.` +
-    `${String(date.getDate()).padStart(2, "0")} ` +
-    `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
 // second line of a row: size and modification time, whatever is known
 const formatMeta = (entry: FileEntry) => {
@@ -72,8 +54,8 @@ export class FileRow extends Component<FileRowProps> {
             <div
                 className="file-row"
                 title={entry.name}
-                onClick={() => onOpen()}
-                onPointerDown={(e) => onPressStart(e)}
+                onClick={() => onOpen(entry.name)}
+                onPointerDown={(e) => onPressStart(e, entry.name)}
                 onPointerMove={onPressMove}
                 onPointerUp={onPressEnd}
                 onPointerCancel={onPressEnd}

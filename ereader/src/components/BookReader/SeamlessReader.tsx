@@ -29,8 +29,12 @@ import type {
 } from "../BookReader";
 import type { BookSection } from "./section-dom";
 import type { SelectionInfo } from "./llm";
-import type { SentenceRange } from "./sentence";
-import { attachLongPress, caretAtPoint, sentenceAt } from "./sentence";
+import {
+    attachLongPress,
+    selectRange,
+    selectSentenceAt,
+    selectionInfo,
+} from "./sentence";
 import { resolveBackground } from "./background";
 import { buildSectionEl } from "./section-dom";
 import { createFlowMetrics, sectionAt } from "./flow-metrics";
@@ -140,6 +144,18 @@ export class SeamlessReader
     const disposers: Array<() => void> = [];
     const loaded: number[] = [];
     const rendered = this.rendered;
+
+    // ── the windowing machine: state map ───────────────────────────────
+    // Everything below shares the mount-scoped variables declared here and
+    // between the phases; the per-variable map:
+    //   loaded         indexes whose DOM+blob resources are held
+    //   fillChain      serializes section loads (momentum never stalls)
+    //   pending        in-flight section loads, deduplicated by index
+    //   fillEpoch      bumped on every reset (TOC jump, teardown): stale
+    //                  loads must not insert into the rebuilt DOM
+    //   lastSelfWrite  time of our own scrollTop writes (suppresses the
+    //                  re-entrant scroll handling)
+    //   lastScrollTop / lastDirection  gesture direction for maintain()
 
     // release the resources of a section that left the DOM (pruned above
     // or unmounted): foliate keeps the blob URL and the referenced
@@ -536,15 +552,9 @@ export class SeamlessReader
     // plain click only dismisses it
     const selectSentenceFromClick = (e: MouseEvent) => {
       if (this.props.selectionMenuOpen || this.props.overlayOpen) return;
-      const sel = document.getSelection();
-      if (!sel || !sel.isCollapsed) return;
-      const caret = caretAtPoint(document, e.clientX, e.clientY);
-      if (!caret) return;
-      const sentence: SentenceRange | null = sentenceAt(document, caret.node, caret.offset);
-      if (!sentence) return;
-      sel.removeAllRanges();
-      sel.addRange(sentence.range);
-      reportSelection();
+      if (selectSentenceAt(document, e.clientX, e.clientY)) {
+        reportSelection();
+      }
     };
 
     const onClick = (e: MouseEvent) => {
@@ -586,43 +596,13 @@ export class SeamlessReader
     // reported on gesture end (pointer/keyboard), not on every
     // selectionchange while the drag is still moving
     const reportSelection = () => {
-      const report = this.props.onSelection;
-      if (!report) return;
-      const sel = document.getSelection();
-      if (
-        !sel ||
-        sel.rangeCount === 0 ||
-        sel.isCollapsed ||
-        !container.contains(sel.anchorNode) ||
-        !container.contains(sel.focusNode)
-      ) {
-        report(null);
-        return;
-      }
-      const text = sel.toString();
-      const rect = sel.getRangeAt(0).getBoundingClientRect();
-      if (!text.trim() || (!rect.width && !rect.height)) {
-        report(null);
-        return;
-      }
-      report({
-        text,
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-        width: rect.width,
-        height: rect.height,
-      });
+      this.props.onSelection?.(selectionInfo(document, {bounds: container}));
     };
     // long-press on a word → sentence under the press point
     disposers.push(
       attachLongPress(container, () => document, (sentence) => {
         if (this.props.selectionMenuOpen) return;
-        const sel = document.getSelection();
-        if (!sel) return;
-        sel.removeAllRanges();
-        sel.addRange(sentence.range);
+        selectRange(document, sentence.range);
         reportSelection();
       }),
     );

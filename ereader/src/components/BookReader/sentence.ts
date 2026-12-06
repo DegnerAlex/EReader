@@ -17,6 +17,10 @@
 // Click / long-press on a word expands to the sentence that contains it, so
 // the selection actions (explain / translate / summarize) always get enough
 // context. Works on the main document and inside foliate's iframes alike.
+// Also owns the shared selection reporting: both engines build the same
+// SelectionInfo payload from a finished selection.
+
+import type {SelectionInfo} from "./llm";
 
 export interface SentenceRange {
     range: Range;
@@ -220,5 +224,62 @@ export function attachLongPress(
         host.removeEventListener("pointerup", cancel);
         host.removeEventListener("pointercancel", cancel);
         cancel();
+    };
+}
+
+/** Replace the current selection with `range` (the sentence pickers use it). */
+export function selectRange(doc: Document, range: Range): void {
+    const sel = doc.getSelection();
+    if (!sel) return;
+    sel.removeAllRanges();
+    sel.addRange(range);
+}
+
+/** Select the sentence under a viewport point; false when there is none. */
+export function selectSentenceAt(doc: Document, x: number, y: number): boolean {
+    const sel = doc.getSelection();
+    if (!sel || !sel.isCollapsed) return false;
+    const caret = caretAtPoint(doc, x, y);
+    if (!caret) return false;
+    const sentence = sentenceAt(doc, caret.node, caret.offset);
+    if (!sentence) return false;
+    selectRange(doc, sentence.range);
+    return true;
+}
+
+/** The finished selection of a document as the payload the AI menu floats
+ *  over, or null when there is nothing to report: collapsed, empty text,
+ *  a zero-size rect, or (with `bounds`) a selection reaching outside. */
+export function selectionInfo(
+    doc: Document,
+    opts: {
+        /** seamless flow: the selection must live inside the reading area */
+        bounds?: HTMLElement;
+        /** iframes: translate the frame-local rect into main-document
+         *  coordinates by the frame's offset */
+        translateRect?: (rect: DOMRect) => Omit<SelectionInfo, "text">;
+    } = {},
+): SelectionInfo | null {
+    const sel = doc.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    if (
+        opts.bounds &&
+        (!opts.bounds.contains(sel.anchorNode) ||
+            !opts.bounds.contains(sel.focusNode))
+    ) {
+        return null;
+    }
+    const text = sel.toString();
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!text.trim() || (!rect.width && !rect.height)) return null;
+    if (opts.translateRect) return {...opts.translateRect(rect), text};
+    return {
+        text,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
     };
 }

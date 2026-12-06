@@ -243,7 +243,7 @@ session state:
   readingBackground via `normalizeBackground`, tocOpen, translateLang) and
   the saved position (`getReadingPosition(session.positionKey)`) in
   `restoreSessionState()`. The engines mount only after that promise
-  resolves (`positionLoaded` gate): they read `savedPosition` and the
+  resolves (`sessionReady` gate): they read `savedPosition` and the
   typography at mount, a later update would not restore the position.
 - `paginated = fixedLayout || flowMode === "paginated"`.
 - Renders exactly one engine:
@@ -344,8 +344,8 @@ The default reading engine. Hard-won details — do not simplify them:
   the first real model), persists the selection (`saveLlmModel`) and opens
   itself on the first start when the selected model is not downloaded.
 - `App` keeps no `modelPickerOpen` state. It holds a `createRef<ModelPicker>`
-  handle: the reader toolbar button calls `open()`, `closeBook` calls
-  `close()` (the dialog belongs to the reader session). The effective model
+  handle: the reader toolbar button calls `show()`, `closeBook` calls
+  `hide()` (the dialog belongs to the reader session). The effective model
   id flows back through one `onModelChange` callback into `App` state
   (`llmModel`), which the reader engines consume — the picker renders `null`
   while closed but stays mounted, so the restore runs on every start.

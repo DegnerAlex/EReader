@@ -145,25 +145,26 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
 
     // restore the library root and the view settings from the previous session
     private restoreLibrary() {
-        if (mobile) {
-            void getFolderHandle().then((ref) => {
-                if (ref) {
-                    this.rootFolderId = ref.id;
-                    this.setState({folderName: ref.name, folder: ""});
+        // one roundtrip: the root for this platform plus the view settings
+        void Promise.all([
+            getFolder(),
+            getFolderHandle(),
+            getNameSort(),
+            getDateSort(),
+            getDeepScan(),
+        ]).then(([folder, handle, nameSort, dateSort, deepScan]) => {
+            if (mobile) {
+                if (handle) {
+                    this.rootFolderId = handle.id;
+                    this.setState({folderName: handle.name, folder: ""});
                     void this.loadFolder("");
                 }
-            });
-        } else {
-            void getFolder().then((path) => {
-                if (path) {
-                    this.rootFolder = path;
-                    void this.selectFolder(path, true);
-                }
-            });
-        }
-        void getNameSort().then((value) => this.setState({nameSort: value}));
-        void getDateSort().then((value) => this.setState({dateSort: value}));
-        void getDeepScan().then((value) => this.setState({deepScan: value}));
+            } else if (folder) {
+                this.rootFolder = folder;
+                void this.selectFolder(folder, true);
+            }
+            this.setState({nameSort, dateSort, deepScan});
+        });
     }
 
     componentDidUpdate(_prevProps: FileBrowserProps, prevState: FileBrowserState) {
@@ -193,6 +194,11 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
     // storage plugin with their metadata included; desktop entries are read
     // with readDir and enriched in parallel (a failed stat keeps the bare
     // entry — the row just shows less)
+    // ── listing ─────────────────────────────────────────────────────────────
+    // readEntries is the one directory API for both platforms; loadFolder
+    // wraps it with the flat/recursive choice, scanRecursive walks the tree
+    // over it.
+
     private readEntries = async (dir: string): Promise<FileEntry[]> => {
         if (mobile) {
             if (!this.rootFolderId) return [];
@@ -293,6 +299,8 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         this.setState({loading: false});
     };
 
+    // ── navigation: only pickFolder writes the library root ────────────────
+
     private selectFolder = async (path: string, isRoot = false) => {
         this.props.onError("");
         if (await this.loadFolder(path)) {
@@ -367,6 +375,8 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         await this.selectFolder(parent);
     };
 
+    // ── opening: directories navigate, ebooks hand a complete session up ───
+
     private openEntry = async (name: string) => {
         const {folder} = this.state;
         const dir = folder ?? "";
@@ -406,6 +416,7 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         }
     };
 
+    // ── sorting ─────────────────────────────────────────────────────────────
     // folders first, then files by the active tri-state sort key
     //
     // the sort keys are passed in explicitly: `setState` only writes
@@ -456,6 +467,10 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         void this.goUp();
     };
 
+    // ── row gestures → LongPressTip ─────────────────────────────────────────
+    // the timers and the suppress-open flag live in the controller; these
+    // are the DOM-facing shims and the tooltip dismissal
+
     private onDocumentPress = () => {
         // any new press dismisses a visible tooltip; the press itself still works
         this.hideTip();
@@ -466,22 +481,7 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         if (this.state.tip) this.setState({tip: null});
     };
 
-    private beginPress = (e: PointerEvent, name: string) => {
-        this.press.begin(e, name);
-    };
-
-    // moving the finger cancels the press: this is a scroll, not a long press
-    private trackPress = (e: PointerEvent) => {
-        this.press.track(e);
-    };
-
-    private endPress = () => {
-        this.press.end();
-    };
-
-    private openRow = (name: string) => {
-        this.press.openRow(name);
-    };
+    // ── tooltip placement / rendering ───────────────────────────────────────
 
     // clamp the bubble into the viewport and flip it above the row near the
     // bottom edge; measured after render, so long names wrap first
@@ -534,10 +534,10 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
                     <FileRow
                         key={entry.name}
                         entry={entry}
-                        onOpen={() => this.openRow(entry.name)}
-                        onPressStart={(e) => this.beginPress(e, entry.name)}
-                        onPressMove={this.trackPress}
-                        onPressEnd={this.endPress}
+                        onOpen={this.press.openRow}
+                        onPressStart={this.press.begin}
+                        onPressMove={this.press.track}
+                        onPressEnd={this.press.end}
                     />
                 ))}
                 {entries.length === 0 && (
