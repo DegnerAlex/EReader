@@ -151,6 +151,18 @@ impl LlmAction {
         }
     }
 
+    /// Per-action sampling temperature: translation needs language
+    /// adherence over creativity.
+    fn temperature(self) -> f32 {
+        match self {
+            // at the explorative 0.7 the small models drift into a closely
+            // related language (Russian -> Ukrainian is the common
+            // complaint); translation runs much colder
+            Self::Translate => 0.25,
+            Self::Explain | Self::Summarize => 0.7,
+        }
+    }
+
     fn instruction(self, lang: &str) -> String {
         match self {
             Self::Explain => format!(
@@ -161,7 +173,8 @@ impl LlmAction {
                 "Translate the input text into {lang}. \
                 Return only the translated text. \
                 Do not add explanations, notes, alternatives, or quotation marks. \
-                Preserve original formatting and line breaks."
+                Preserve original formatting and line breaks. \
+                Respond in {lang} only."
             ),
             Self::Summarize => format!(
                 "Summarize the following passage from a book. Write the \
@@ -637,8 +650,10 @@ fn generate(
         processed = end;
     }
 
+    // Translation wants language adherence over creativity — see
+    // LlmAction::temperature
     let mut sampler = LlamaSampler::chain_simple([
-        LlamaSampler::temp(0.7),
+        LlamaSampler::temp(action.temperature()),
         LlamaSampler::top_p(0.9, 32),
         LlamaSampler::dist(SEED),
     ]);
@@ -979,6 +994,32 @@ mod tests {
         let is_cancelled = |snapshot: u64| st.generation.load(Ordering::SeqCst) != snapshot;
         assert!(is_cancelled(running), "the running request must be cancelled");
         assert!(!is_cancelled(replacement), "the replacement must survive");
+    }
+
+    /// The translate prompt must anchor the target language at the END of
+    /// the instruction: the model attends to the last prompt tokens most,
+    /// and a single mention at the start lets it drift into a related
+    /// language (Russian -> Ukrainian).
+    #[test]
+    fn translate_instruction_anchors_the_language_at_the_end() {
+        let prompt = LlmAction::Translate.instruction("Russian");
+        assert!(prompt.starts_with("Translate the input text into Russian."));
+        assert!(prompt.ends_with("Respond in Russian only."));
+
+        // the other actions mention the language once, early on
+        let explain = LlmAction::Explain.instruction("Russian");
+        assert!(explain.contains("in Russian"));
+        assert!(!explain.ends_with("Respond in Russian only."));
+    }
+
+    /// Translation is a near-deterministic task and runs cold so the model
+    /// does not drift into a related language; the generative actions keep
+    /// the explorative 0.7.
+    #[test]
+    fn translation_runs_colder_than_the_generative_actions() {
+        assert_eq!(LlmAction::Translate.temperature(), 0.25);
+        assert_eq!(LlmAction::Explain.temperature(), 0.7);
+        assert_eq!(LlmAction::Summarize.temperature(), 0.7);
     }
 
     /// The download size check must not rely on the Content-Length header:
