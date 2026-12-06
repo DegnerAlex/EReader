@@ -15,11 +15,32 @@
  */
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+mod cli;
 mod llm;
+
+// single-instance + argv forwarding are desktop-only: a second launch of
+// the binary hands its command line to the running instance instead of
+// opening a second window (mirrors the cfg-gated Vulkan blocks in
+// Cargo.toml)
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn with_single_instance(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        if let Some(path) = cli::book_from_args(argv.into_iter()) {
+            cli::open_book(app, &path);
+        }
+    }))
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+fn with_single_instance(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    // single-instance must be the first plugin: it owns the early exit of
+    // secondary launches
+    with_single_instance(tauri::Builder::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -34,7 +55,8 @@ pub fn run() {
             llm::llm_status,
             llm::llm_prepare,
             llm::llm_generate,
-            llm::llm_cancel
+            llm::llm_cancel,
+            cli::cli_book
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

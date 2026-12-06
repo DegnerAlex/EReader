@@ -37,8 +37,7 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 tauri-plugin-dialog = "2.8.4"
 tauri-plugin-fs = "2.7.1"
-tauri-plugin-store = "2.5.1"
-# mobile (Android SAF / iOS): user-approved folder access — pick_folder,
+tauri-plugin-store = "2.5.1"# mobile (Android SAF / iOS): user-approved folder access — pick_folder,
 # read_dir, read_file, stat; desktop keeps tauri-plugin-dialog + fs
 tauri-plugin-scoped-storage = "1.5.2"
 # selection popup: copy the selected text to the system clipboard
@@ -78,3 +77,9 @@ opt-level = 3
 # the result panel would hang forever.
 panic = "unwind"
 strip = true
+
+# single-instance + argv forwarding are desktop-only: a second launch of the
+# binary hands its command line to the running instance instead of opening a
+# second window
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"

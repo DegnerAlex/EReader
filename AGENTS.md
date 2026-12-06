@@ -135,6 +135,16 @@ Notes:
 - After SCSS/TSX changes, reload the window (Ctrl+R) or
   `docker compose restart ereader`. HMR alone is not reliable for the Tauri
   webview.
+- **CLI / single-instance is desktop-only:** `ereader /path/to/book.epub`
+  opens straight into the book (Rust `cli_book` command, polled by App on
+  start) and `tauri-plugin-single-instance` forwards the argv of a second
+  launch to the running instance via the **host session bus**. The plugin
+  and its Cargo dependency are `cfg`-gated out of mobile builds, mirroring
+  the Vulkan blocks. The dev container cannot demonstrate the forwarding
+  part: the host's dbus-broker resets any connection coming from the
+  container (the Wayland socket in the same dir works), so a second dev
+  launch opens an independent window. The initial-launch path works in dev
+  via `cargo tauri dev -- -- /path/to/book.epub`.
 - `docker compose run` may print warnings about orphaned `run-*` containers;
   they are harmless.
 - The `ereader` dev image ships Noto fonts (`fonts-noto-core`,
