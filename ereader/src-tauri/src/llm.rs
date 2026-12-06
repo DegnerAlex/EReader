@@ -489,8 +489,16 @@ fn ensure_loaded(
     // before asking for GPU layers — otherwise the load would silently
     // succeed on the CPU while claiming GPU offload.
     let can_offload = backend.supports_gpu_offload();
+    // the load flags are pinned explicitly, never left to library defaults:
+    // mmap keeps the weights file-backed (pages load on demand and are
+    // shared with the OS page cache instead of doubling the file in RAM),
+    // mlock stays OFF — it would pin 0.8-1.7 GB of weights and can fail on
+    // phones with strict RLIMIT_MEMLOCK
     let loaded = if can_offload {
-        let gpu_params = LlamaModelParams::default().with_n_gpu_layers(1000);
+        let gpu_params = LlamaModelParams::default()
+            .with_n_gpu_layers(1000)
+            .with_use_mmap(true)
+            .with_use_mlock(false);
         LlamaModel::load_from_file(backend, &path, &gpu_params)
             .map(|m| (m, true))
             .or_else(|gpu_err| {
@@ -498,14 +506,26 @@ fn ensure_loaded(
                     phase: "fallback".into(),
                     progress: Some(0.0),
                 });
-                LlamaModel::load_from_file(backend, &path, &LlamaModelParams::default())
-                    .map(|m| (m, false))
-                    .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
+                LlamaModel::load_from_file(
+                    backend,
+                    &path,
+                    &LlamaModelParams::default()
+                        .with_use_mmap(true)
+                        .with_use_mlock(false),
+                )
+                .map(|m| (m, false))
+                .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
             })?
     } else {
-        LlamaModel::load_from_file(backend, &path, &LlamaModelParams::default())
-            .map(|m| (m, false))
-            .map_err(|cpu_err| format!("model load failed (cpu: {cpu_err})"))?
+        LlamaModel::load_from_file(
+            backend,
+            &path,
+            &LlamaModelParams::default()
+                .with_use_mmap(true)
+                .with_use_mlock(false),
+        )
+        .map(|m| (m, false))
+        .map_err(|cpu_err| format!("model load failed (cpu: {cpu_err})"))?
     };
 
     slot.model = Some(loaded.0);
