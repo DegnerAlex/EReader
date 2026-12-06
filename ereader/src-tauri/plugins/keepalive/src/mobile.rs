@@ -20,21 +20,31 @@ use tauri::{
 #[cfg(target_os = "android")]
 const PLUGIN_IDENTIFIER: &str = "me.ergofox.ereader.keepalive";
 
-/// Handle to the Android keepalive plugin.
-pub struct Keepalive<R: Runtime>(PluginHandle<R>);
+/// Handle to the Android keepalive plugin. `None` when the Kotlin side
+/// could not be registered: the keepalive is a protection, not a feature —
+/// a failed registration must degrade to the old (unprotected) behavior,
+/// never abort the app at startup.
+pub struct Keepalive<R: Runtime>(Option<PluginHandle<R>>);
 
-/// Initializes the Kotlin plugin classes.
+/// Initializes the Kotlin plugin classes. Registration failures are logged
+/// and swallowed on purpose: the app must start even if the keepalive
+/// cannot be set up.
 pub fn init<R: Runtime>(
     _app: &AppHandle<R>,
     api: PluginApi<R, ()>,
 ) -> crate::Result<Keepalive<R>> {
     #[cfg(target_os = "android")]
-    let handle = api
-        .register_android_plugin(PLUGIN_IDENTIFIER, "KeepalivePlugin")
-        .map_err(crate::Error::from)?;
+    {
+        match api.register_android_plugin(PLUGIN_IDENTIFIER, "KeepalivePlugin") {
+            Ok(handle) => Ok(Keepalive(Some(handle))),
+            Err(e) => {
+                eprintln!("keepalive plugin unavailable: {e}");
+                Ok(Keepalive(None))
+            }
+        }
+    }
     #[cfg(not(target_os = "android"))]
-    let handle: PluginHandle<R> = unreachable!("the mobile module is only compiled on mobile");
-    Ok(Keepalive(handle))
+    unreachable!("the mobile module is only compiled on mobile");
 }
 
 impl<R: Runtime> Keepalive<R> {
@@ -47,7 +57,10 @@ impl<R: Runtime> Keepalive<R> {
     /// keepalive is fatal (it is not: the call site ignores it, the worst
     /// case is the old kill behavior).
     pub fn set_running(&self, running: bool) -> crate::Result<()> {
-        self.0
+        let Some(handle) = &self.0 else {
+            return Ok(());
+        };
+        handle
             .run_mobile_plugin(if running { "start" } else { "stop" }, serde_json::json!({}))
             .map(|_: serde_json::Value| ())
             .map_err(Into::into)
