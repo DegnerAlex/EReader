@@ -637,9 +637,14 @@ pnpm test:e2e
   `dist`, the Playwright artifacts and the stray log files.
 - `make clean` does the same and removes `node_modules` as well. Restore them
   with `docker compose run --rm --no-deps frontend sh -c "cd /srv && pnpm install"`.
-- The removal runs **inside the container as root**: the build output is
-  written by the container, so a host-side `rm` fails with "Permission
-  denied" on the root-owned files.
+- The clean targets run **on the host**, no container is needed. Container
+  builds still write their files as root: when plain `rm` hits such a
+  leftover it fails with "Permission denied" and the target retries the same
+  paths once with sudo.
+- `make docker-clean` stops and removes only the compose project's containers
+  (`frontend`, `ereader` and the project's own orphaned `run-*` containers,
+  matched by the compose project label); volumes (the cargo registry cache)
+  are kept.
 - **Never** delete `src-tauri/keystore.jks` / `keystore.properties` (the
   release signing keys) or the committed `gen/android` project — `make
   android-init` would regenerate it and discard the hand-patched bits.
@@ -749,7 +754,8 @@ pnpm test:e2e
 - **Ports:** 1420 (Tauri/Vite config) vs 1422 (frontend compose service).
 - **Root ownership:** files created by container builds may be root-owned; use
   `--user root` consistently for build/typecheck commands. `make clean` /
-  `make clean-build` therefore delete through the container, not from the host.
+  `make clean-build` run on the host and retry with sudo when `rm` hits
+  root-owned leftovers.
 - **pnpm 11+ renamed the build-script allowlist:** `onlyBuiltDependencies` in
   `ereader/pnpm-workspace.yaml` is silently ignored since pnpm 11 — the new
   key is `allowBuilds` (a map of package → boolean). Without it,
