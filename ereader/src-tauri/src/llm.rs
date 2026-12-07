@@ -804,11 +804,18 @@ fn build_prompt(action: LlmAction, text: &str, lang: &str) -> Result<String, Str
 ///
 /// Returns true when the output looks sane.
 fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, String> {
-    const SELF_TEST_PROMPT: &str = "Reply with the single word: OK";
+    // A copy task instead of a one-word reply: driver corruption that only
+    // shows up with real attention over a longer prompt and output passes
+    // the tiny "say OK" checks, but a driver that cannot reproduce a
+    // sentence it was just given is broken for real generation too.
+    const SELF_TEST_SENTENCE: &str = "The rain had not stopped for three days.";
+    const SELF_TEST_PROMPT: &str = "Repeat the following sentence exactly, \
+                                    with no changes and no commentary:";
     // the same manual Gemma layout build_prompt uses — never the GGUF's
     // embedded template, which some repos render broken
     let prompt = format!(
-        "<start_of_turn>user\n{SELF_TEST_PROMPT}<end_of_turn>\n<start_of_turn>model\n"
+        "<start_of_turn>user\n{SELF_TEST_PROMPT}\n{SELF_TEST_SENTENCE}\
+         <end_of_turn>\n<start_of_turn>model\n"
     );
 
     let threads = i32::try_from(
@@ -842,7 +849,7 @@ fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, Str
     let mut flusher = Utf8Flusher::new();
     let mut pos = tokens.len() as i32;
 
-    for _ in 0..8 {
+    for _ in 0..24 {
         let token: LlamaToken = sampler.sample(&ctx, batch.n_tokens() - 1);
         sampler.accept(token);
         if std::env::var_os("EREADER_DEBUG").is_some() {
@@ -867,7 +874,10 @@ fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, Str
             .map_err(|e| format!("decode failed: {e}"))?;
     }
 
-    let sane = out.to_uppercase().contains("OK");
+    // sane = the model reproduced the sentence it was just given; compare
+    // loosely (punctuation and case may vary across quantizations)
+    let lower = out.to_lowercase();
+    let sane = lower.contains("rain") && lower.contains("three days");
     if std::env::var_os("EREADER_DEBUG").is_some() {
         eprintln!("GPU SELF TEST: {out:?} -> sane: {sane}");
     }

@@ -722,13 +722,14 @@ pnpm test:e2e
   stays off everywhere.
 - **Vulkan crash marker + self test:** a `vulkan-crash` file in the models
   dir is written before every GPU load attempt. After the load succeeds, a
-  tiny greedy self test ("Reply with the single word: OK") verifies the
-  driver is not silently corrupting the compute — some Mali drivers answer
-  in garbage instead of crashing. Self-test failure (or a self-test error)
-  keeps the marker and falls back to the CPU; success clears it. A process
-  that dies inside the driver also leaves the marker, so the next launch
-  goes CPU-only — both failure modes become one-time events instead of
-  crash/garbage loops.
+  COPY-TASK self test runs (repeat a fixed sentence, 24 greedy tokens,
+  checked for "rain" + "three days"): a driver that silently corrupts the
+  compute cannot reproduce a sentence it was just given, while tiny
+  one-word checks were passed even by corrupting drivers. Failure keeps
+  the marker and falls back to the CPU; success clears it. A process that
+  dies inside the driver also leaves the marker. After the manual-prompt
+  fix the GPU path verified correct end to end on RADV (copy task + a
+  full translation), so driver failures are the only thing it guards.
 - **LLM keepalive (Android):** `plugins/keepalive` is a local Tauri plugin
   (Rust + Kotlin) holding a quiet foreground service (`dataSync` type,
   notification channel "AI assistant") while a model downloads or
