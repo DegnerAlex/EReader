@@ -704,11 +704,15 @@ pnpm test:e2e
   enforced in `llm_prepare` and `llm_generate` with a user-facing message,
   and reflected in the picker through `LlmModelInfo.supported`); mlock
   stays off everywhere.
-- **Vulkan crash marker:** a `vulkan-crash` file in the models dir is
-  written before every GPU load attempt and removed when the load returns
-  (graceful error or success — only a DEAD process leaves it behind). The
-  next launch sees it and goes CPU-only, turning a Mali SIGSEGV into a
-  one-time event instead of a crash loop.
+- **Vulkan crash marker + self test:** a `vulkan-crash` file in the models
+  dir is written before every GPU load attempt. After the load succeeds, a
+  tiny greedy self test ("Reply with the single word: OK") verifies the
+  driver is not silently corrupting the compute — some Mali drivers answer
+  in garbage instead of crashing. Self-test failure (or a self-test error)
+  keeps the marker and falls back to the CPU; success clears it. A process
+  that dies inside the driver also leaves the marker, so the next launch
+  goes CPU-only — both failure modes become one-time events instead of
+  crash/garbage loops.
 - **LLM keepalive (Android):** `plugins/keepalive` is a local Tauri plugin
   (Rust + Kotlin) holding a quiet foreground service (`dataSync` type,
   notification channel "AI assistant") while a model downloads or

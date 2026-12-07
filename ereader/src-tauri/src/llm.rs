@@ -37,6 +37,7 @@ use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
 use llama_cpp_2::model::params::LlamaModelParams;
+use llama_cpp_2::LlamaModelLoadError;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
@@ -594,28 +595,68 @@ fn ensure_loaded(
         if let Some(marker) = &marker {
             let _ = std::fs::write(marker, b"vulkan load in progress");
         }
-        let remove_marker = |emit: &mut dyn FnMut(LlmEvent)| {
-            if let Some(marker) = &marker {
-                let _ = std::fs::remove_file(marker);
-            }
-            // silence the unused-parameter lint in the CPU-only arm
-            let _ = emit;
-        };
-        let attempt = LlamaModel::load_from_file(backend, &path, &params(1000))
-            .map(|m| (m, true))
-            .or_else(|gpu_err| {
+        let gpu = LlamaModel::load_from_file(backend, &path, &params(1000))
+            .map_err(|gpu_err| {
                 emit(LlmEvent::Status {
                     phase: "fallback".into(),
                     progress: Some(0.0),
                 });
-                remove_marker(emit);
+                gpu_err
+            })
+            .and_then(|model| {
+                // a driver that survives the load can still corrupt the
+                // compute silently (Mali on some tablets answers in
+                // garbage) — verify before trusting it
+                match gpu_self_test(&model, backend) {
+                    Ok(true) => {
+                        if let Some(marker) = &marker {
+                            let _ = std::fs::remove_file(marker);
+                        }
+                        Ok(model)
+                    }
+                    Ok(false) => {
+                        eprintln!(
+                            "gpu self test failed: the driver corrupts the \
+                             compute, blacklisting it and falling back to \
+                             the cpu"
+                        );
+                        drop(model);
+                        if let Some(marker) = marker {
+                            // keep the marker: the driver is blacklisted
+                            let _ = std::fs::write(
+                                &marker,
+                                b"gpu self test failed - driver corrupts the compute",
+                            );
+                        }
+                        Err(LlamaModelLoadError::NullResult)
+                    }
+                    Err(_) => {
+                        // the self test could not even run (context failed):
+                        // treat the GPU as unusable on this device
+                        drop(model);
+                        if let Some(marker) = marker {
+                            let _ = std::fs::write(
+                                &marker,
+                                b"gpu self test errored - driver unusable",
+                            );
+                        }
+                        Err(LlamaModelLoadError::NullResult)
+                    }
+                }
+            });
+        match gpu {
+            Ok(model) => (model, true),
+            Err(_) => {
                 LlamaModel::load_from_file(backend, &path, &params(0))
                     .map(|m| (m, false))
-                    .map_err(|cpu_err| format!("model load failed (gpu: {gpu_err}, cpu: {cpu_err})"))
-            });
-        let loaded = attempt?;
-        remove_marker(&mut |_| {});
-        loaded
+                    .map_err(|cpu_err| {
+                        format!(
+                            "the gpu driver produced corrupted results and \
+                             the cpu fallback failed too ({cpu_err})"
+                        )
+                    })?
+            }
+        }
     } else {
         LlamaModel::load_from_file(backend, &path, &params(0))
             .map(|m| (m, false))
@@ -704,6 +745,80 @@ fn build_prompt(
         eprintln!("PROMPT TAIL: {}", tail.chars().rev().collect::<String>());
     }
     Ok(prompt)
+}
+
+/// Runs a tiny greedy generation and checks the model still speaks. Some
+/// mobile GPU drivers (Mali on Exynos/MediaTek tablets) do not crash under
+/// Vulkan — they silently corrupt the compute, and every answer comes out
+/// as garbage. A corrupted driver cannot produce "OK" for "Say OK", while
+/// a healthy one does it deterministically under greedy sampling.
+///
+/// Returns true when the output looks sane.
+fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, String> {
+    const SELF_TEST_PROMPT: &str = "Reply with the single word: OK";
+
+    let template: LlamaChatTemplate = model
+        .chat_template(None)
+        .map_err(|e| format!("no chat template: {e}"))?;
+    let user = LlamaChatMessage::new("user".into(), SELF_TEST_PROMPT.into())
+        .map_err(|e| format!("chat message failed: {e}"))?;
+    let prompt = model
+        .apply_chat_template(&template, &[user], true)
+        .map_err(|e| format!("chat template failed: {e}"))?;
+
+    let threads = i32::try_from(
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(8),
+    )
+    .unwrap_or(4);
+    // the self test needs a tiny context only
+    let ctx_params = LlamaContextParams::default()
+        .with_n_ctx(std::num::NonZeroU32::new(512))
+        .with_n_threads(threads)
+        .with_n_threads_batch(threads);
+    let mut ctx = model
+        .new_context(backend, ctx_params)
+        .map_err(|e| format!("context failed: {e}"))?;
+
+    let tokens: Vec<LlamaToken> = model.vocab().tokenize(prompt.as_bytes(), true, true);
+    let mut batch = LlamaBatch::new(tokens.len().max(1), 1);
+    for (i, token) in tokens.iter().enumerate() {
+        let is_last = i == tokens.len() - 1;
+        batch.add(*token, i as i32, &[0], is_last)
+            .map_err(|e| format!("batch failed: {e}"))?;
+    }
+    ctx.decode(&mut batch)
+        .map_err(|e| format!("decode failed: {e}"))?;
+
+    let mut sampler = LlamaSampler::chain_simple([LlamaSampler::greedy()]);
+    let mut out = String::new();
+    let mut flusher = Utf8Flusher::new();
+    let mut pos = tokens.len() as i32;
+
+    for _ in 0..8 {
+        let token: LlamaToken = sampler.sample(&ctx, batch.n_tokens() - 1);
+        sampler.accept(token);
+        if model.vocab().is_eog(token) {
+            break;
+        }
+        let piece = model.vocab().token_to_piece(token, true, None);
+        out.push_str(&flusher.push(&piece));
+
+        batch.clear();
+        batch.add(token, pos, &[0], true)
+            .map_err(|e| format!("batch failed: {e}"))?;
+        pos += 1;
+        ctx.decode(&mut batch)
+            .map_err(|e| format!("decode failed: {e}"))?;
+    }
+
+    let sane = out.to_uppercase().contains("OK");
+    if std::env::var_os("EREADER_DEBUG").is_some() {
+        eprintln!("GPU SELF TEST: {out:?} -> sane: {sane}");
+    }
+    Ok(sane)
 }
 
 fn generate(
