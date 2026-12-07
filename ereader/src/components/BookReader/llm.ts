@@ -52,10 +52,17 @@ export interface LlmStatus {
 export const DEFAULT_LLM_MODEL = "gemma3-1b";
 
 /** Short toolbar label for a model id. */
+const MODEL_LABELS: Record<string, string> = {
+    "gemma3-270m": "Gemma 3 270M",
+    "gemma3-1b": "Gemma 3 1B",
+    "gemma2-2b": "Gemma 2 2B",
+};
+
 export function modelLabel(id: string, models?: LlmModelInfo[]): string {
     const found = models?.find((m) => m.id === id);
     if (found) return found.name.replace(/\s+IT$/, "");
-    return id === "gemma2-2b" ? "Gemma 2 2B" : "Gemma 3 1B";
+    // an unknown id prints as itself rather than impersonating another model
+    return MODEL_LABELS[id] ?? id;
 }
 
 // mirrors the serde-tagged LlmEvent enum in src-tauri/src/llm.rs
