@@ -579,8 +579,11 @@ pnpm test:e2e
   layers, so the CPU-only builds do not claim a GPU offload that never
   happened.
 - **LLM models:** three GGUFs, the picker lists them smallest first —
-  `gemma-3-270m-it-Q4_K_M.gguf` (253 MB, unsloth), `gemma-3-1b-it-Q4_K_M.gguf`
+  `gemma-3-270m-it-Q8_0.gguf` (292 MB, ggml-org), `gemma-3-1b-it-Q4_K_M.gguf`
   (806 MB, ggml-org) and `gemma-2-2b-it-Q4_K_M.gguf` (1.7 GB, bartowski).
+  Stick to ggml-org conversions where possible: the unsloth 270M Q4_K_M
+  produced instant `<end_of_turn>` garbage through an otherwise correct
+  pipeline.
   They download on demand (Rust `ureq`, progress events on the `llm-event`
   channel and `llm_status` polling, `*.part` temp file + rename on success;
   size validated against `ModelKind::size_bytes`). The model picker
@@ -691,10 +694,16 @@ pnpm test:e2e
   llama.cpp bindings can panic. `run_generate` catches them with
   `catch_unwind` and always sends a terminal `Error` event; with
   `panic = "abort"` the catch would be useless and the app would die.
-- **LLM prompt uses the GGUF chat template:** Gemma 2/3 have no thinking
-  mode, so there is no think-block prefill. llama.cpp's legacy Gemma handler
-  merges the system message into the first user turn and does not emit BOS;
-  the tokenizer adds it (`tokenize(..., add_bos = true, ...)`).
+- **LLM prompt is rendered manually, NOT via the GGUF chat template:** the
+  Gemma format is short and fixed (`<start_of_turn>user\n…<end_of_turn>\n
+  <start_of_turn>model\n`), so build_prompt formats it directly. The
+  GGUF-embedded template metadata varies per repository and llama.cpp's
+  mini renderer can drop the message content entirely — the unsloth 270M
+  conversion rendered `<start_of_turn>user` alone and the model answered
+  `<end_of_turn>` instantly (empty answers, garbage on devices). The
+  manual layout merges the system message into the user turn and ends
+  with the model-turn header; the tokenizer adds BOS
+  (tokenize(..., add_special = true, ...)).
 - **LLM model switching:** only one GGUF is loaded at a time. `ensure_loaded`
   drops the previous weights before loading the new model, because two 2B
   models plus compute buffers do not fit in phone RAM. The frontend passes

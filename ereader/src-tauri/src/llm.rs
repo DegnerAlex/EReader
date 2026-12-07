@@ -35,7 +35,7 @@ use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State};
 use llama_cpp_2::context::params::LlamaContextParams;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
+use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::LlamaModelLoadError;
 use llama_cpp_2::sampling::LlamaSampler;
@@ -142,7 +142,7 @@ impl ModelKind {
     fn description(self) -> &'static str {
         match self {
             Self::Gemma3_270M => {
-                "Tiny and quick (0.25 GB). Runs on any device; short \
+                "Tiny and quick (0.3 GB). Runs on any device; short \
                  answers, simplest quality."
             }
             Self::Gemma3_1B => {
@@ -158,7 +158,9 @@ impl ModelKind {
 
     fn file_name(self) -> &'static str {
         match self {
-            Self::Gemma3_270M => "gemma-3-270m-it-Q4_K_M.gguf",
+            // the unsloth Q4_K_M conversion of this model produced instant
+            // <end_of_turn> garbage; the ggml-org Q8_0 works
+            Self::Gemma3_270M => "gemma-3-270m-it-Q8_0.gguf",
             Self::Gemma3_1B => "gemma-3-1b-it-Q4_K_M.gguf",
             Self::Gemma2_2B => "gemma-2-2b-it-Q4_K_M.gguf",
         }
@@ -199,8 +201,8 @@ impl ModelKind {
     fn url(self) -> &'static str {
         match self {
             Self::Gemma3_270M => {
-                "https://huggingface.co/unsloth/gemma-3-270m-it-GGUF/resolve/main/\
-                 gemma-3-270m-it-Q4_K_M.gguf"
+                "https://huggingface.co/ggml-org/gemma-3-270m-it-GGUF/resolve/main/\
+                 gemma-3-270m-it-Q8_0.gguf"
             }
             Self::Gemma3_1B => {
                 "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/\
@@ -215,7 +217,7 @@ impl ModelKind {
 
     fn size_bytes(self) -> u64 {
         match self {
-            Self::Gemma3_270M => 253_115_424,
+            Self::Gemma3_270M => 291_545_600,
             Self::Gemma3_1B => 806_058_240,
             Self::Gemma2_2B => 1_708_582_752,
         }
@@ -771,36 +773,25 @@ impl Utf8Flusher {
     }
 }
 
-fn build_prompt(
-    model: &LlamaModel,
-    action: LlmAction,
-    text: &str,
-    lang: &str,
-) -> Result<String, String> {
-    let template: LlamaChatTemplate = model
-        .chat_template(None)
-        .map_err(|e| format!("no chat template: {e}"))?;
-    let system = LlamaChatMessage::new(
-        "system".into(),
-        "You are a concise reading assistant inside an e-reader app. \
-         Answer briefly and helpfully."
-            .into(),
-    )
-    .map_err(|e| format!("chat message failed: {e}"))?;
-    let user = LlamaChatMessage::new(
-        "user".into(),
-        format!(
-            "{}\n\nPassage:\n\"\"\"\n{text}\n\"\"\"",
-            action.instruction(lang)
-        ),
-    )
-    .map_err(|e| format!("chat message failed: {e}"))?;
-    let prompt = model
-        .apply_chat_template(&template, &[system, user], true)
-        .map_err(|e| format!("chat template failed: {e}"))?;
+fn build_prompt(action: LlmAction, text: &str, lang: &str) -> Result<String, String> {
+    // Gemma's format is short and fixed, so it is rendered manually instead
+    // of applying the chat template embedded in the GGUF: that metadata
+    // varies per repository (unsloth / ggml-org / bartowski) and llama.cpp's
+    // mini renderer can drop the message content entirely — the unsloth
+    // 270M file rendered "<start_of_turn>user" and nothing else, so the
+    // model answered <end_of_turn> immediately (empty answers, garbage on
+    // the real device). The manual layout matches what the working
+    // templates produce: system merged into the user turn, then the
+    // model-turn header the generation continues from.
+    let system = "You are a concise reading assistant inside an e-reader app. \
+                  Answer briefly and helpfully.";
+    let prompt = format!(
+        "<start_of_turn>user\n{system}\n\n{}\n\nPassage:\n\"\"\"\n{text}\n\"\"\"\
+         <end_of_turn>\n<start_of_turn>model\n",
+        action.instruction(lang)
+    );
     if std::env::var_os("EREADER_DEBUG").is_some() {
-        let tail: String = prompt.chars().rev().take(160).collect();
-        eprintln!("PROMPT TAIL: {}", tail.chars().rev().collect::<String>());
+        eprintln!("PROMPT: {prompt}");
     }
     Ok(prompt)
 }
@@ -814,15 +805,11 @@ fn build_prompt(
 /// Returns true when the output looks sane.
 fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, String> {
     const SELF_TEST_PROMPT: &str = "Reply with the single word: OK";
-
-    let template: LlamaChatTemplate = model
-        .chat_template(None)
-        .map_err(|e| format!("no chat template: {e}"))?;
-    let user = LlamaChatMessage::new("user".into(), SELF_TEST_PROMPT.into())
-        .map_err(|e| format!("chat message failed: {e}"))?;
-    let prompt = model
-        .apply_chat_template(&template, &[user], true)
-        .map_err(|e| format!("chat template failed: {e}"))?;
+    // the same manual Gemma layout build_prompt uses — never the GGUF's
+    // embedded template, which some repos render broken
+    let prompt = format!(
+        "<start_of_turn>user\n{SELF_TEST_PROMPT}<end_of_turn>\n<start_of_turn>model\n"
+    );
 
     let threads = i32::try_from(
         std::thread::available_parallelism()
@@ -858,6 +845,14 @@ fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, Str
     for _ in 0..8 {
         let token: LlamaToken = sampler.sample(&ctx, batch.n_tokens() - 1);
         sampler.accept(token);
+        if std::env::var_os("EREADER_DEBUG").is_some() {
+            eprintln!(
+                "SELFTEST TOKEN {} = {} {:?}",
+                pos,
+                token,
+                model.vocab().token_to_piece(token, true, None)
+            );
+        }
         if model.vocab().is_eog(token) {
             break;
         }
@@ -896,7 +891,7 @@ fn generate(
         .as_ref()
         .ok_or_else(|| "backend not ready".to_string())?;
 
-    let prompt = build_prompt(model, action, &text, lang)?;
+    let prompt = build_prompt(action, &text, lang)?;
 
     let threads = i32::try_from(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8))
         .unwrap_or(4);
@@ -959,6 +954,14 @@ fn generate(
         }
         let token: LlamaToken = sampler.sample(&ctx, batch.n_tokens() - 1);
         sampler.accept(token);
+        if std::env::var_os("EREADER_DEBUG").is_some() {
+            eprintln!(
+                "TOKEN {} = {} {:?}",
+                produced,
+                token,
+                model.vocab().token_to_piece(token, true, None)
+            );
+        }
 
         if model.vocab().is_eog(token) {
             break;
@@ -1287,8 +1290,10 @@ mod tests {
     fn generates_with_real_model() {
         let kind = match std::env::var("EREADER_TEST_MODEL").as_deref() {
             Ok("gemma2-2b") => ModelKind::Gemma2_2B,
+            Ok("gemma3-270m") => ModelKind::Gemma3_270M,
             _ => ModelKind::Gemma3_1B,
         };
+        let gpu_mode = GpuMode::parse(std::env::var("EREADER_TEST_GPU").as_deref().ok());
         let model_path = std::env::var("EREADER_MODEL_PATH").unwrap_or_else(|_| {
             format!("{}/resources/models/{}", env!("CARGO_MANIFEST_DIR"), kind.file_name())
         });
@@ -1300,7 +1305,7 @@ mod tests {
         let lang = std::env::var("EREADER_TEST_LANG").unwrap_or_else(|_| "English".into());
         let mut slot = EngineSlot::default();
         let mut emit = |_| {};
-        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit, GpuMode::Auto)
+        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit, gpu_mode)
             .expect("model load");
         eprintln!("gpu offload: {}", slot.gpu);
         let never_cancelled = || false;
