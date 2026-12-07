@@ -74,6 +74,12 @@ export function stubScript({
     let llmProgress = 0;
     const llmModels = [
       {
+        id: "gemma3-270m",
+        name: "Gemma 3 270M IT",
+        description: "Tiny and quick (0.25 GB). Runs on any device; short answers, simplest quality.",
+        sizeBytes: 253115424,
+      },
+      {
         id: "gemma3-1b",
         name: "Gemma 3 1B IT",
         description: "Fast and light (0.8 GB). Best for phones and quick help; simpler answers on difficult text.",

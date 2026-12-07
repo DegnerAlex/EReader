@@ -41,10 +41,13 @@ import {
     getTextScale,
     getTocOpen,
     getTranslateLang,
+    getLlmGpu,
     saveReadingPosition,
     saveTocOpen,
     saveTranslateLang,
+    saveLlmGpu,
     type ReadingPosition,
+    type GpuMode,
 } from "../settings";
 import "./BookReader.scss";
 
@@ -99,6 +102,8 @@ interface BookReaderState {
     lineHeight: number;
     readingBackground: string;
     translateLang: string;
+    // the user's GPU preference for the on-device model ("auto"|"cpu"|"gpu")
+    llmGpu: GpuMode;
     progress: number;
     savedPosition: ReadingPosition | null;
     // the engines read savedPosition and the preferences at mount, so they
@@ -124,6 +129,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         lineHeight: 1.6,
         readingBackground: "#ffffff",
         translateLang: "English",
+        llmGpu: "auto",
         progress: 0,
         savedPosition: null,
         sessionReady: false,
@@ -145,6 +151,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     private runner = new SelectionRunner({
         translateLang: () => this.state.translateLang,
         llmModel: () => this.props.llmModel,
+        gpuMode: () => this.state.llmGpu,
         currentSelection: () => this.state.selection,
         currentResult: () => this.state.aiResult,
         patchResult: (result) => this.setState({aiResult: result}),
@@ -182,7 +189,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
     // and the saved position before the engines mount (they read both at
     // mount, a later update would not restore the position)
     private restoreSessionState = async () => {
-        const [position, textScale, lineHeight, background, tocOpen, lang] =
+        const [position, textScale, lineHeight, background, tocOpen, lang, gpu] =
             await Promise.all([
                 getReadingPosition(this.positionKey).catch((e) => {
                     this.fail("getReadingPosition: " + String(e));
@@ -193,6 +200,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                 getReadingBackground().catch(() => null),
                 getTocOpen().catch(() => null),
                 getTranslateLang().catch(() => null),
+                getLlmGpu().catch(() => null),
             ]);
         if (this._disposed) return;
         const scale = inRange(textScale, 0.5, 3);
@@ -210,6 +218,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             ...(tocOpen != null && {tocOpen}),
             // only accept languages the picker actually offers
             ...(lang && TRANSLATE_LANGUAGES.includes(lang) && {translateLang: lang}),
+            ...(gpu && {llmGpu: gpu}),
         });
     };
 
@@ -289,6 +298,14 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
         this.setState(patch);
     };
 
+    private handleGpuModeChange = (mode: GpuMode) => {
+        this.setState({llmGpu: mode});
+        void saveLlmGpu(mode);
+        // the next generation reads the dep at call time; a rerun of the
+        // open panel is NOT forced here — switching the GPU mid-answer
+        // would waste the in-flight request
+    };
+
     private changeTranslateLang = (lang: string) => {
         this.setState({translateLang: lang});
         void saveTranslateLang(lang);
@@ -347,6 +364,7 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
             textScale,
             lineHeight,
             readingBackground,
+            llmGpu,
             progress,
             sessionReady,
         } = this.state;
@@ -384,6 +402,8 @@ export class BookReader extends Component<BookReaderProps, BookReaderState> {
                             lineHeight={lineHeight}
                             readingBackground={readingBackground}
                             llmModel={llmModel}
+                            gpuMode={llmGpu}
+                            onGpuModeChange={this.handleGpuModeChange}
                             onOpenModelPicker={onOpenModelPicker}
                             onChange={this.handleControlsChange}
                         />

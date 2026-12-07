@@ -95,13 +95,17 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
             // prime the rows so the dialog never shows an empty list on open
             this.applyStatus(status);
             // a stale/unknown id from an older build falls back to a real
-            // model; an unsupported one (too little RAM) falls back to the
-            // first supported model, so the default never fails to load
+            // model: prefer the default (1B) when it is supported, then any
+            // supported one — the list itself is sorted by size ascending
             let known = status.models.find(
                 (item) => item.id === model && item.supported !== false,
             );
             if (!known && status.models.length) {
                 const fallback =
+                    status.models.find(
+                        (item) =>
+                            item.id === DEFAULT_LLM_MODEL && item.supported !== false,
+                    ) ??
                     status.models.find((item) => item.supported !== false) ??
                     status.models[0];
                 model = fallback.id;

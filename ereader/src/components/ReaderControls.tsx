@@ -17,6 +17,7 @@
 import {Component} from "preact/compat";
 import {Button} from "react-bulma-components";
 import {
+    FaBolt,
     FaFillDrip,
     FaMicrochip,
     FaRotateLeft,
@@ -25,6 +26,7 @@ import {
     FaTextHeight,
 } from "react-icons/fa6";
 import type {FlowMode} from "./BookReader";
+import type {GpuMode} from "./BookReader/llm";
 import {PANEL_BACKGROUND} from "./BookReader/background";
 import {modelLabel} from "./BookReader/llm";
 import {saveLineHeight, saveReadingBackground, saveTextScale} from "../settings";
@@ -41,10 +43,27 @@ export interface ReaderControlsValues {
 
 export interface ReaderControlsProps extends ReaderControlsValues {
     llmModel: string;
+    /** the user's GPU preference for the on-device model */
+    gpuMode: GpuMode;
+    onGpuModeChange: (mode: GpuMode) => void;
     onOpenModelPicker: () => void;
     /** receives only the values the strip changed */
     onChange: (patch: Partial<ReaderControlsValues>) => void;
 }
+
+// the GPU preference cycles through these on every click; the descriptions
+// double as the button titles
+const GPU_MODES: Array<{mode: GpuMode; label: string; title: string}> = [
+    {mode: "auto", label: "GPU auto", title: "GPU acceleration: automatic"},
+    {mode: "cpu", label: "CPU", title: "GPU acceleration: off (CPU only)"},
+    {mode: "gpu", label: "GPU", title: "GPU acceleration: forced on"},
+];
+
+// the next GPU preference in the auto -> cpu -> gpu cycle
+const nextGpuMode = (mode: GpuMode): GpuMode => {
+    const at = GPU_MODES.findIndex((entry) => entry.mode === mode);
+    return GPU_MODES[(at + 1) % GPU_MODES.length].mode;
+};
 
 const MIN_TEXT_SCALE = 0.5;
 const MAX_TEXT_SCALE = 3;
@@ -95,6 +114,10 @@ export class ReaderControls extends Component<ReaderControlsProps> {
         });
     };
 
+    private cycleGpuMode = () => {
+        this.props.onGpuModeChange(nextGpuMode(this.props.gpuMode));
+    };
+
     render() {
         const {
             flowMode,
@@ -102,6 +125,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
             lineHeight,
             readingBackground,
             llmModel,
+            gpuMode,
             onOpenModelPicker,
         } = this.props;
         // both stepper groups share one three-button shape: decrease by
@@ -185,6 +209,17 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                     >
                         <FaMicrochip/>
                         <span className="model-btn-label">{modelLabel(llmModel)}</span>
+                    </Button>
+
+                    <Button
+                        className="control-btn gpu-btn"
+                        title={GPU_MODES.find((entry) => entry.mode === gpuMode)?.title}
+                        onClick={this.cycleGpuMode}
+                    >
+                        <FaBolt/>
+                        <span className="model-btn-label">
+                            {GPU_MODES.find((entry) => entry.mode === gpuMode)?.label}
+                        </span>
                     </Button>
 
                     <Button

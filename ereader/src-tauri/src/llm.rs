@@ -60,6 +60,30 @@ const GPU_OFFLOAD_RAM: u64 = 6 * GIB;
 /// refused outright (see ModelKind::min_ram).
 const LOW_RAM: u64 = 4 * GIB;
 
+/// The user's GPU preference, persisted in the frontend settings and sent
+/// with every generate request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum GpuMode {
+    /// Follow the device RAM and the Vulkan crash marker (default).
+    #[default]
+    Auto,
+    /// Never touch the GPU, whatever the device reports.
+    Cpu,
+    /// Force the GPU even on devices the RAM ladder would keep on the CPU
+    /// (the crash marker and the self test still apply).
+    Gpu,
+}
+
+impl GpuMode {
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("cpu") => Self::Cpu,
+            Some("gpu") => Self::Gpu,
+            _ => Self::Auto,
+        }
+    }
+}
+
 /// Total device RAM from `/proc/meminfo` (works on Linux and Android);
 /// `None` when the file cannot be read (assume a big desktop).
 fn total_ram_bytes() -> Option<u64> {
@@ -75,21 +99,24 @@ fn total_ram_bytes() -> Option<u64> {
 }
 
 /// On-device models offered in the reader settings. Only one GGUF is loaded
-/// at a time: a 2B model plus its compute buffers is too much to keep two of
-/// them in RAM, so switching unloads the previous model first.
+/// at a time: two models plus compute buffers are too much to keep in RAM,
+/// so switching unloads the previous model first. `ALL` is ordered by file
+/// size ascending — the picker shows the smallest model on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModelKind {
+    Gemma3_270M,
     Gemma3_1B,
     Gemma2_2B,
 }
 
 impl ModelKind {
-    const ALL: [Self; 2] = [Self::Gemma3_1B, Self::Gemma2_2B];
+    const ALL: [Self; 3] = [Self::Gemma3_270M, Self::Gemma3_1B, Self::Gemma2_2B];
     const DEFAULT: Self = Self::Gemma3_1B;
 
     /// Stable id persisted by the frontend (`llmModel` setting).
     fn parse(id: &str) -> Option<Self> {
         match id {
+            "gemma3-270m" => Some(Self::Gemma3_270M),
             "gemma3-1b" => Some(Self::Gemma3_1B),
             "gemma2-2b" => Some(Self::Gemma2_2B),
             _ => None,
@@ -98,6 +125,7 @@ impl ModelKind {
 
     fn id(self) -> &'static str {
         match self {
+            Self::Gemma3_270M => "gemma3-270m",
             Self::Gemma3_1B => "gemma3-1b",
             Self::Gemma2_2B => "gemma2-2b",
         }
@@ -105,6 +133,7 @@ impl ModelKind {
 
     fn name(self) -> &'static str {
         match self {
+            Self::Gemma3_270M => "Gemma 3 270M IT",
             Self::Gemma3_1B => "Gemma 3 1B IT",
             Self::Gemma2_2B => "Gemma 2 2B IT",
         }
@@ -112,6 +141,10 @@ impl ModelKind {
 
     fn description(self) -> &'static str {
         match self {
+            Self::Gemma3_270M => {
+                "Tiny and quick (0.25 GB). Runs on any device; short \
+                 answers, simplest quality."
+            }
             Self::Gemma3_1B => {
                 "Fast and light (0.8 GB). Best for phones and quick help; \
                  simpler answers on difficult text."
@@ -125,6 +158,7 @@ impl ModelKind {
 
     fn file_name(self) -> &'static str {
         match self {
+            Self::Gemma3_270M => "gemma-3-270m-it-Q4_K_M.gguf",
             Self::Gemma3_1B => "gemma-3-1b-it-Q4_K_M.gguf",
             Self::Gemma2_2B => "gemma-2-2b-it-Q4_K_M.gguf",
         }
@@ -135,6 +169,7 @@ impl ModelKind {
     /// mid-load by the OS. `None` RAM (no /proc/meminfo) reads as plenty.
     fn min_ram(self) -> u64 {
         match self {
+            Self::Gemma3_270M => 2 * GIB,
             Self::Gemma3_1B => 3 * GIB,
             // exactly the LOW_RAM threshold: below it the device runs
             // CPU-only and refuses the 2B outright
@@ -163,6 +198,10 @@ impl ModelKind {
 
     fn url(self) -> &'static str {
         match self {
+            Self::Gemma3_270M => {
+                "https://huggingface.co/unsloth/gemma-3-270m-it-GGUF/resolve/main/\
+                 gemma-3-270m-it-Q4_K_M.gguf"
+            }
             Self::Gemma3_1B => {
                 "https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF/resolve/main/\
                  gemma-3-1b-it-Q4_K_M.gguf"
@@ -176,6 +215,7 @@ impl ModelKind {
 
     fn size_bytes(self) -> u64 {
         match self {
+            Self::Gemma3_270M => 253_115_424,
             Self::Gemma3_1B => 806_058_240,
             Self::Gemma2_2B => 1_708_582_752,
         }
@@ -541,7 +581,7 @@ fn ensure_loaded(
     kind: ModelKind,
     path: PathBuf,
     emit: &mut dyn FnMut(LlmEvent),
-    gpu_allowed: bool,
+    gpu: GpuMode,
 ) -> Result<(), String> {
     if slot.model.is_some() && slot.kind == Some(kind) {
         return Ok(());
@@ -569,10 +609,28 @@ fn ensure_loaded(
     // would pin 0.8-1.7 GB of weights and can fail on phones with strict
     // RLIMIT_MEMLOCK.
     let ram = total_ram_bytes();
-    let can_offload = gpu_allowed
-        && backend.supports_gpu_offload()
-        && ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM);
-    let use_mmap = ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM);
+    // the marker (a previous death/corruption inside the driver) is honored
+    // in Auto and Cpu; an explicit Gpu preference overrides everything
+    // except the self test — the user asked for it, maybe the driver got
+    // fixed by an update
+    let marker_blocks = path
+        .parent()
+        .map(|dir| dir.join("vulkan-crash").exists())
+        .unwrap_or(false);
+    let can_offload = match gpu {
+        GpuMode::Cpu => false,
+        GpuMode::Gpu => backend.supports_gpu_offload(),
+        GpuMode::Auto => {
+            backend.supports_gpu_offload()
+                && !marker_blocks
+                && ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM)
+        }
+    };
+    let use_mmap = match gpu {
+        GpuMode::Cpu => false,
+        GpuMode::Gpu => true,
+        GpuMode::Auto => ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM),
+    };
 
     // the load flags are pinned explicitly, never left to library defaults:
     // mlock stays OFF everywhere — it would pin 0.8-1.7 GB of weights and
@@ -977,6 +1035,7 @@ fn run_generate(
     action: LlmAction,
     text: String,
     lang: String,
+    gpu_mode: GpuMode,
     channel: Channel<LlmEvent>,
     generation: u64,
 ) {
@@ -1048,13 +1107,7 @@ fn run_generate(
                 let mut emit = |ev: LlmEvent| {
                     channel.send(ev).ok();
                 };
-                // the Vulkan crash marker forbids the GPU: the previous
-                // attempt died inside the driver (uncatchable SIGSEGV on
-                // some Mali GPUs), so this load goes CPU-only
-                let gpu_allowed = vulkan_crash_marker(&app)
-                    .map(|marker| !marker.exists())
-                    .unwrap_or(true);
-                ensure_loaded(&mut slot, kind, path, &mut emit, gpu_allowed)?;
+                ensure_loaded(&mut slot, kind, path, &mut emit, gpu_mode)?;
             }
             {
                 let mut info = st.info.lock().unwrap_or_else(|e| e.into_inner());
@@ -1180,6 +1233,7 @@ pub async fn llm_generate(
     text: String,
     target_lang: Option<String>,
     model: Option<String>,
+    gpu_mode: Option<String>,
     on_token: Channel<LlmEvent>,
 ) -> Result<(), String> {
     let kind = LlmAction::parse(&action).ok_or_else(|| format!("unknown action: {action}"))?;
@@ -1200,6 +1254,7 @@ pub async fn llm_generate(
         st.generation.fetch_add(1, Ordering::SeqCst);
     }
     let generation = st.generation.load(Ordering::SeqCst);
+    let gpu_mode = GpuMode::parse(gpu_mode.as_deref());
     // only used by the translate action; keep it short and printable
     let lang = target_lang
         .as_deref()
@@ -1214,7 +1269,7 @@ pub async fn llm_generate(
         text
     };
     tauri::async_runtime::spawn_blocking(move || {
-        run_generate(app, model, kind, text, lang, on_token, generation)
+        run_generate(app, model, kind, text, lang, gpu_mode, on_token, generation)
     });
     Ok(())
 }
@@ -1245,7 +1300,7 @@ mod tests {
         let lang = std::env::var("EREADER_TEST_LANG").unwrap_or_else(|_| "English".into());
         let mut slot = EngineSlot::default();
         let mut emit = |_| {};
-        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit, true)
+        ensure_loaded(&mut slot, kind, PathBuf::from(model_path), &mut emit, GpuMode::Auto)
             .expect("model load");
         eprintln!("gpu offload: {}", slot.gpu);
         let never_cancelled = || false;

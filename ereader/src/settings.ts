@@ -13,6 +13,9 @@
 // limitations under the License.
 
 import { LazyStore } from "@tauri-apps/plugin-store";
+import type { GpuMode } from "./components/BookReader/llm";
+
+export type { GpuMode };
 
 // Persistent settings, stored in the app data directory.
 const store = new LazyStore("settings.json");
@@ -133,13 +136,24 @@ export async function saveTranslateLang(value: string): Promise<void> {
   await store.set("translateLang", value);
 }
 
-// on-device LLM selected in the model picker ("gemma3-1b" | "gemma2-2b")
+// on-device LLM selected in the model picker ("gemma3-270m" | "gemma3-1b" |
+// "gemma2-2b")
 export async function getLlmModel(): Promise<string | null> {
   return (await store.get<string>("llmModel")) ?? null;
 }
 
 export async function saveLlmModel(value: string): Promise<void> {
   await store.set("llmModel", value);
+}
+
+// GPU preference for the on-device LLM ("auto" | "cpu" | "gpu")
+export async function getLlmGpu(): Promise<GpuMode | null> {
+  const value = await store.get<string>("llmGpu");
+  return value === "cpu" || value === "gpu" ? value : "auto";
+}
+
+export async function saveLlmGpu(value: GpuMode): Promise<void> {
+  await store.set("llmGpu", value);
 }
 
 

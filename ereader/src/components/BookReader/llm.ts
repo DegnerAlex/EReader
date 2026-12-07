@@ -99,6 +99,9 @@ export async function prepareLlm(model: string): Promise<void> {
     await invoke("llm_prepare", {model});
 }
 
+/** The user's GPU preference for on-device inference. */
+export type GpuMode = "auto" | "cpu" | "gpu";
+
 /** Starts a generation; events stream into `onEvent`. */
 export async function runLlm(
     action: LlmActionName,
@@ -106,6 +109,7 @@ export async function runLlm(
     onEvent: (event: LlmEvent) => void,
     targetLang?: string,
     model?: string,
+    gpuMode?: GpuMode,
 ): Promise<void> {
     const channel = new Channel<LlmEvent>(onEvent);
     await invoke("llm_generate", {
@@ -113,6 +117,7 @@ export async function runLlm(
         text,
         targetLang: targetLang ?? null,
         model: model ?? null,
+        gpuMode: gpuMode ?? "auto",
         onToken: channel,
     });
 }

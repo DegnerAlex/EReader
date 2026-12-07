@@ -578,13 +578,20 @@ pnpm test:e2e
 - `llm.rs` asks `backend.supports_gpu_offload()` before requesting GPU
   layers, so the CPU-only builds do not claim a GPU offload that never
   happened.
-- **LLM models are not bundled:** `gemma-3-1b-it-Q4_K_M.gguf` (806 MB) and
-  `gemma-2-2b-it-Q4_K_M.gguf` (1.7 GB) live in `<app data dir>/models/`.
-  The model picker downloads the selected one on demand (Rust `ureq`,
-  progress events on the `llm-event` channel and `llm_status` polling,
-  `*.part` temp file + rename on success). On first start the picker opens
-  automatically if the selected model is missing; the reader toolbar can
-  reopen it. Nothing ships inside the APK; the Makefile has no model step.
+- **LLM models:** three GGUFs, the picker lists them smallest first —
+  `gemma-3-270m-it-Q4_K_M.gguf` (253 MB, unsloth), `gemma-3-1b-it-Q4_K_M.gguf`
+  (806 MB, ggml-org) and `gemma-2-2b-it-Q4_K_M.gguf` (1.7 GB, bartowski).
+  They download on demand (Rust `ureq`, progress events on the `llm-event`
+  channel and `llm_status` polling, `*.part` temp file + rename on success;
+  size validated against `ModelKind::size_bytes`). The model picker
+  downloads the selected one on demand; on first start it opens
+  automatically if the selected model is missing.
+- **GPU preference** (`llmGpu` setting, "auto" | "cpu" | "gpu"): the
+  reader controls strip has a three-state GPU button between the model and
+  the layout toggles; the mode is sent with every `llm_generate` request.
+  `cpu` never touches the GPU, `gpu` forces the offload even below the RAM
+  threshold (self test and crash marker still apply), `auto` follows the
+  RAM ladder and the marker.
 - `src-tauri/gen/android/` is committed and **hand-patched**:
   - release signing in `app/build.gradle.kts` reads
     `src-tauri/keystore.properties`;

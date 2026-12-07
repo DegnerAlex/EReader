@@ -29,39 +29,47 @@ await page.addInitScript(
 );
 await openApp(page);
 
-// 1) no model installed: the startup picker opens with both choices
+// 1) no model installed: the startup picker opens with all three choices,
+//    sorted by size ascending (smallest on top)
 await page.waitForSelector(".model-picker", { timeout: 5000 });
 const names = await page.$$eval(".model-row .model-name", (els) =>
   els.map((e) => e.textContent),
 );
-if (names.join(",") !== "Gemma 3 1B IT,Gemma 2 2B IT") {
+if (
+  names.join(",") !==
+  "Gemma 3 270M IT,Gemma 3 1B IT,Gemma 2 2B IT"
+) {
   check.fail("models missing: " + names.join(","));
 } else {
-  check.ok("startup picker lists both models");
+  check.ok("startup picker lists all models, smallest first");
 }
 const descriptions = await page.$$eval(".model-row .model-description", (els) =>
   els.map((e) => e.textContent ?? ""),
 );
-if (!descriptions[0]?.includes("Fast and light") || !descriptions[1]?.includes("Better explanations")) {
+if (
+  !descriptions[0]?.includes("Tiny and quick") ||
+  !descriptions[1]?.includes("Fast and light") ||
+  !descriptions[2]?.includes("Better explanations")
+) {
   check.fail("model descriptions missing");
 } else {
   check.ok("descriptions explain the trade-offs");
 }
 
 // 2) picking an uninstalled model starts the download and shows progress
-await page.click(".model-row:nth-child(2)");
+await page.click(".model-row:nth-child(3)");
 await page.waitForFunction(
   () => window.__llmPrepared?.includes("gemma2-2b"),
   { timeout: 3000 },
 );
-const startingModel = await page.$eval(".model-row:nth-child(2) .model-name", (e) => e.textContent);
+const startingModel = await page.$eval(".model-row:nth-child(3) .model-name", (e) => e.textContent);
 if (startingModel !== "Gemma 2 2B IT") {
   check.fail("wrong model requested: " + startingModel);
 } else {
   check.ok("downloading the selected model");
 }
 const hasProgress = await page
-  .waitForSelector(".model-row:nth-child(2) .model-progress", { timeout: 3000 })
+  .waitForSelector(".model-row:nth-child(3) .model-progress", { timeout: 3000 })
   .then(() => true)
   .catch(() => false);
 if (!hasProgress) {

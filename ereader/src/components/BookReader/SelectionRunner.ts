@@ -31,6 +31,8 @@ export interface SelectionRunnerDeps {
     translateLang(): string;
     /** the model the generation runs with — the app's mirror of the picker */
     llmModel(): string;
+    /** the user's GPU preference ("auto" | "cpu" | "gpu") */
+    gpuMode(): "auto" | "cpu" | "gpu";
     /** the selection an action acts on when the caller passes none */
     currentSelection(): SelectionInfo | null;
     /** the open result panel; drives the panel-open rerun rule */
@@ -107,8 +109,11 @@ export class SelectionRunner {
                 pendingWs = ws;
             };
             try {
-                await runLlm(action, sel.text, (event) => {
-                    if (this.deps.disposed() || seq !== this.seq) return;
+                await runLlm(
+                    action,
+                    sel.text,
+                    (event) => {
+                        if (this.deps.disposed() || seq !== this.seq) return;
                     if (event.type === "token") {
                         applyPiece(event.text);
                         update({text: acc, loading: true, error: null});
@@ -133,7 +138,7 @@ export class SelectionRunner {
                             update({text: "", loading: true, error: null});
                         }
                     }
-                }, targetLang, this.deps.llmModel());
+                }, targetLang, this.deps.llmModel(), this.deps.gpuMode());
             } catch (e) {
                 if (this.deps.disposed() || seq !== this.seq) return;
                 update({text: "", loading: false, error: String((e as Error)?.message ?? e)});
