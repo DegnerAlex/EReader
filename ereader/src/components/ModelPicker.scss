@@ -220,5 +220,13 @@
   line-height: 1.4;
 }
 
+.model-picker-version {
+  margin: 0 1rem 0.9rem;
+  text-align: right;
+  font-size: 0.7rem;
+  color: var(--md-on-surface-variant);
+  opacity: 0.7;
+}
+
 // mobile overrides emit last: they win the cascade
 @include mobile-overrides;

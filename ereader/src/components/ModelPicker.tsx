@@ -22,6 +22,7 @@
 // onModelChange) and can open/close the dialog through the ref handle.
 
 import {Component} from "preact/compat";
+import {getVersion} from "@tauri-apps/api/app";
 import {FaMicrochip} from "react-icons/fa6";
 import type {LlmModelInfo, LlmStatus} from "./BookReader/llm";
 import {DEFAULT_LLM_MODEL, llmStatus, prepareLlm} from "./BookReader/llm";
@@ -44,6 +45,10 @@ interface ModelPickerState {
     // reports it downloaded (prepareLlm already returns while the backend
     // downloads in the background, so one field covers both phases)
     pending: string | null;
+    // the app version, shown in the footer: every device can verify it runs
+    // the build it thinks it does (several debugging APKs shared one
+    // version number, and stale installs produced phantom bugs)
+    appVersion: string | null;
 }
 
 export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
@@ -52,12 +57,18 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
         status: null,
         error: null,
         pending: null,
+        appVersion: null,
     };
 
     private timer: ReturnType<typeof setInterval> | undefined;
     private refreshing = false;
 
     componentDidMount() {
+        getVersion()
+            .then((version) => this.setState({appVersion: version}))
+            .catch(() => {
+                // not fatal: the footer line only aids on-device debugging
+            });
         void this.init();
     }
 
@@ -223,6 +234,11 @@ export class ModelPicker extends Component<ModelPickerProps, ModelPickerState> {
                     </div>
 
                     {error && <div className="model-picker-error">{error}</div>}
+                    {this.state.appVersion && (
+                        <div className="model-picker-version">
+                            EReader {this.state.appVersion}
+                        </div>
+                    )}
                 </div>
             </div>
         );
