@@ -720,6 +720,17 @@ pnpm test:e2e
   enforced in `llm_prepare` and `llm_generate` with a user-facing message,
   and reflected in the picker through `LlmModelInfo.supported`); mlock
   stays off everywhere.
+- **llama.cpp "cpu" mode was never CPU — the host-buffer pitfall:** with
+  `n_gpu_layers=0` llama.cpp still placed the model weights into
+  `Vulkan_Host` host buffers (`llama_model_default_params` has
+  `use_extra_bufts=true, no_host=false`; llama-cpp-2 does not expose
+  either), and the scheduler routes ops to the backend that contains
+  their weights — the whole graph ran on the GPU. The reliable pure-CPU
+  switch is hiding the Vulkan devices: `GGML_VK_VISIBLE_DEVICES=""`
+  (read once when the backend registry loads — the visibility is decided
+  by the first model load of the process). Verify with logcat: a genuine
+  CPU load has NO `Vulkan0 compute buffer` / `Vulkan_Host model buffer`
+  lines.
 - **Vulkan crash marker + self test:** a `vulkan-crash` file in the models
   dir is written before every GPU load attempt. After the load succeeds, a
   LONG COPY-TASK self test runs: ~600 tokens of filler prefilled in
