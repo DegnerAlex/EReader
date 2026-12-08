@@ -585,17 +585,6 @@ fn ensure_loaded(
     emit: &mut dyn FnMut(LlmEvent),
     gpu: GpuMode,
 ) -> Result<(), String> {
-    if slot.model.is_some() && slot.kind == Some(kind) {
-        return Ok(());
-    }
-    if slot.model.is_some() {
-        // one model at a time: free the old weights before allocating new
-        slot.model = None;
-        slot.kind = None;
-        slot.gpu = false;
-    }
-    emit(LlmEvent::Status { phase: "load".into(), progress: None });
-
     if slot.backend.is_none() {
         slot.backend =
             Some(LlamaBackend::init().map_err(|e| format!("llama backend init failed: {e}"))?);
@@ -606,10 +595,16 @@ fn ensure_loaded(
     // >= 6 GiB gets full GPU offload and mmap; below that the model runs
     // CPU-only with mmap OFF — the direct sequential read avoids the
     // page-fault storm that visibly stalls the whole device, and skipping
-    // the GPU entirely removes both the Mali stall/crash class and the
-    // large unified-memory allocation. mlock stays OFF everywhere — it
-    // would pin 0.8-1.7 GB of weights and can fail on phones with strict
+    // the GPU entirely removes the flaky-driver class and the large
+    // unified-memory allocation. mlock stays OFF everywhere — it would pin
+    // 0.8-1.7 GB of weights and can fail on phones with strict
     // RLIMIT_MEMLOCK.
+    //
+    // The decision happens BEFORE the reuse check: a loaded model whose
+    // backend disagrees with the current GPU mode (the user toggled
+    // gpu -> cpu) is reloaded, not reused — reusing it would keep running
+    // the old backend silently, which is exactly what "the toggle does
+    // nothing" bug reports are made of.
     let ram = total_ram_bytes();
     // the marker (a previous death/corruption inside the driver) is honored
     // in Auto and Cpu; an explicit Gpu preference overrides everything
@@ -633,6 +628,18 @@ fn ensure_loaded(
         GpuMode::Gpu => true,
         GpuMode::Auto => ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM),
     };
+
+    if slot.model.is_some() && slot.kind == Some(kind) && slot.gpu == can_offload {
+        return Ok(());
+    }
+    if slot.model.is_some() {
+        // one model at a time: free the old weights before allocating new.
+        // This also covers the backend change above.
+        slot.model = None;
+        slot.kind = None;
+        slot.gpu = false;
+    }
+    emit(LlmEvent::Status { phase: "load".into(), progress: None });
 
     // the load flags are pinned explicitly, never left to library defaults:
     // mlock stays OFF everywhere — it would pin 0.8-1.7 GB of weights and
