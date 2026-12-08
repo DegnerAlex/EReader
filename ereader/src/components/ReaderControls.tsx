@@ -18,8 +18,8 @@ import {Component, type JSX} from "preact/compat";
 import {Button} from "react-bulma-components";
 import {
     FaBolt,
+    FaCircleHalfStroke,
     FaFillDrip,
-    FaGears,
     FaMicrochip,
     FaRotateLeft,
     FaTableColumns,
@@ -62,9 +62,9 @@ const GPU_MODES: Array<{
 }> = [
     {
         mode: "auto",
-        label: "GPU auto",
+        label: "Auto",
         title: "GPU acceleration: automatic",
-        icon: <FaGears/>,
+        icon: <FaCircleHalfStroke/>,
     },
     {
         mode: "cpu",
@@ -238,6 +238,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                         onClick={this.cycleGpuMode}
                     >
                         {GPU_MODES.find((entry) => entry.mode === gpuMode)?.icon}
+                        {"\u00A0"}
                         <span className="model-btn-label">
                             {GPU_MODES.find((entry) => entry.mode === gpuMode)?.label}
                         </span>

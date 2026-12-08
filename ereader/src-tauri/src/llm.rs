@@ -806,6 +806,35 @@ impl Utf8Flusher {
     }
 }
 
+/// Strips Gemma special-token spellings from user text: `tokenize` runs
+/// with parse_special=true (our manual prompt contains the real turn
+/// markers), so a literal `<end_of_turn>` or `<eos>` inside a book
+/// passage would be parsed as a REAL control token and silently end the
+/// turn - the model then answers empty (the "produced no answer" error).
+/// Books do contain such literals (escaped HTML in text nodes), so the
+/// passage is defused by entity-escaping the angle brackets.
+fn sanitize_for_prompt(text: &str) -> String {
+    const SPECIALS: [&str; 9] = [
+        "<end_of_turn>",
+        "<start_of_turn>",
+        "<eos>",
+        "<bos>",
+        "<end_of_image>",
+        "<start_of_image>",
+        "<image_soft_token>",
+        "<pad>",
+        "<unk>",
+    ];
+    let mut out = text.to_string();
+    for special in SPECIALS {
+        let escaped = special.replace('<', "&lt;").replace('>', "&gt;");
+        if out.contains(special) {
+            out = out.replace(special, &escaped);
+        }
+    }
+    out
+}
+
 fn build_prompt(action: LlmAction, text: &str, lang: &str) -> Result<String, String> {
     // Gemma's format is short and fixed, so it is rendered manually instead
     // of applying the chat template embedded in the GGUF: that metadata
@@ -819,9 +848,10 @@ fn build_prompt(action: LlmAction, text: &str, lang: &str) -> Result<String, Str
     let system = "You are a concise reading assistant inside an e-reader app. \
                   Answer briefly and helpfully.";
     let prompt = format!(
-        "<start_of_turn>user\n{system}\n\n{}\n\nPassage:\n\"\"\"\n{text}\n\"\"\"\
+        "<start_of_turn>user\n{system}\n\n{}\n\nPassage:\n\"\"\"\n{}\n\"\"\"\
          <end_of_turn>\n<start_of_turn>model\n",
-        action.instruction(lang)
+        action.instruction(lang),
+        sanitize_for_prompt(text)
     );
     if std::env::var_os("EREADER_DEBUG").is_some() {
         eprintln!("PROMPT: {prompt}");
@@ -1001,6 +1031,7 @@ fn generate(
     let mut flusher = Utf8Flusher::new();
     let mut pos = processed as i32;
     let mut produced: i32 = 0;
+    let mut first_token: Option<LlamaToken> = None;
 
     loop {
         if is_cancelled() {
@@ -1011,6 +1042,9 @@ fn generate(
         }
         let token: LlamaToken = sampler.sample(&ctx, batch.n_tokens() - 1);
         sampler.accept(token);
+        if first_token.is_none() {
+            first_token = Some(token);
+        }
         if std::env::var_os("EREADER_DEBUG").is_some() {
             eprintln!(
                 "TOKEN {} = {} {:?}",
@@ -1040,6 +1074,15 @@ fn generate(
     }
     let out = out.trim().to_string();
     if out.is_empty() {
+        // a silent empty answer needs the prompt to debug it: log the tail
+        // (what the model actually saw) and the first sampled token — this
+        // is how the special-token-in-passage bug was going to be caught
+        let tail: String = prompt.chars().rev().take(200).collect();
+        eprintln!(
+            "llm: empty answer; first sampled token: {}; prompt tail: {}",
+            first_token.map(|t| format!("{t}")).unwrap_or_else(|| "none".into()),
+            tail.chars().rev().collect::<String>()
+        );
         return Err("the model produced no answer; try selecting less text".into());
     }
     Ok(out)
