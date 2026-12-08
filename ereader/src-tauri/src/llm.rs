@@ -804,18 +804,21 @@ fn build_prompt(action: LlmAction, text: &str, lang: &str) -> Result<String, Str
 ///
 /// Returns true when the output looks sane.
 fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, String> {
-    // A copy task instead of a one-word reply: driver corruption that only
-    // shows up with real attention over a longer prompt and output passes
-    // the tiny "say OK" checks, but a driver that cannot reproduce a
-    // sentence it was just given is broken for real generation too.
-    const SELF_TEST_SENTENCE: &str = "The rain had not stopped for three days.";
-    const SELF_TEST_PROMPT: &str = "Repeat the following sentence exactly, \
-                                    with no changes and no commentary:";
-    // the same manual Gemma layout build_prompt uses — never the GGUF's
-    // embedded template, which some repos render broken
+    // A copy task over a LONG, chunked prefill: driver corruption that only
+    // shows up in the real generation shape (512-token ubatches, chunked
+    // prefill, flash attention over long masks) passes short one-batch
+    // checks — a tablet Mali driver reproduced a single sentence perfectly
+    // and still garbled every real translation. The filler makes the prefill
+    // cross the 256-token chunk boundary exactly like build_prompt output
+    // does, and the model must reproduce the FIRST sentence from the far
+    // end of its context.
+    const SENTENCE: &str = "The rain had not stopped for three days, and the \
+                            river behind the house had grown wide and brown.";
+    let filler = SENTENCE.repeat(10);
     let prompt = format!(
-        "<start_of_turn>user\n{SELF_TEST_PROMPT}\n{SELF_TEST_SENTENCE}\
-         <end_of_turn>\n<start_of_turn>model\n"
+        "<start_of_turn>user\nHere is a text:\n\n{filler}\n\nNow repeat exactly \
+         the FIRST sentence of the text above, with no changes and no \
+         commentary.<end_of_turn>\n<start_of_turn>model\n"
     );
 
     let threads = i32::try_from(
@@ -825,9 +828,9 @@ fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, Str
             .min(8),
     )
     .unwrap_or(4);
-    // the self test needs a tiny context only
+    // long enough for the multi-chunk prefill plus the copy
     let ctx_params = LlamaContextParams::default()
-        .with_n_ctx(std::num::NonZeroU32::new(512))
+        .with_n_ctx(std::num::NonZeroU32::new(1024))
         .with_n_threads(threads)
         .with_n_threads_batch(threads);
     let mut ctx = model
@@ -835,14 +838,25 @@ fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, Str
         .map_err(|e| format!("context failed: {e}"))?;
 
     let tokens: Vec<LlamaToken> = model.vocab().tokenize(prompt.as_bytes(), true, true);
-    let mut batch = LlamaBatch::new(tokens.len().max(1), 1);
-    for (i, token) in tokens.iter().enumerate() {
-        let is_last = i == tokens.len() - 1;
-        batch.add(*token, i as i32, &[0], is_last)
-            .map_err(|e| format!("batch failed: {e}"))?;
+    // prefill in 256-token chunks exactly like generate() does — the real
+    // generation never decodes a long prompt in one batch, and the
+    // chunked path is where the corruption shows
+    const CHUNK: usize = 256;
+    let mut batch = LlamaBatch::new(CHUNK, 1);
+    let mut processed = 0usize;
+    while processed < tokens.len() {
+        let end = (processed + CHUNK).min(tokens.len());
+        let last_chunk = end == tokens.len();
+        batch.clear();
+        for (i, token) in (processed as i32..).zip(tokens[processed..end].iter().copied()) {
+            let is_last = last_chunk && i == end as i32 - 1;
+            batch.add(token, i, &[0], is_last)
+                .map_err(|e| format!("batch failed: {e}"))?;
+        }
+        ctx.decode(&mut batch)
+            .map_err(|e| format!("decode failed: {e}"))?;
+        processed = end;
     }
-    ctx.decode(&mut batch)
-        .map_err(|e| format!("decode failed: {e}"))?;
 
     let mut sampler = LlamaSampler::chain_simple([LlamaSampler::greedy()]);
     let mut out = String::new();
@@ -874,10 +888,10 @@ fn gpu_self_test(model: &LlamaModel, backend: &LlamaBackend) -> Result<bool, Str
             .map_err(|e| format!("decode failed: {e}"))?;
     }
 
-    // sane = the model reproduced the sentence it was just given; compare
-    // loosely (punctuation and case may vary across quantizations)
+    // sane = the model reproduced the FIRST sentence from the far end of
+    // the long context; compare loosely (punctuation and case may vary)
     let lower = out.to_lowercase();
-    let sane = lower.contains("rain") && lower.contains("three days");
+    let sane = lower.contains("rain") && lower.contains("river");
     if std::env::var_os("EREADER_DEBUG").is_some() {
         eprintln!("GPU SELF TEST: {out:?} -> sane: {sane}");
     }

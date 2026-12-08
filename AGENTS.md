@@ -722,14 +722,16 @@ pnpm test:e2e
   stays off everywhere.
 - **Vulkan crash marker + self test:** a `vulkan-crash` file in the models
   dir is written before every GPU load attempt. After the load succeeds, a
-  COPY-TASK self test runs (repeat a fixed sentence, 24 greedy tokens,
-  checked for "rain" + "three days"): a driver that silently corrupts the
-  compute cannot reproduce a sentence it was just given, while tiny
-  one-word checks were passed even by corrupting drivers. Failure keeps
-  the marker and falls back to the CPU; success clears it. A process that
-  dies inside the driver also leaves the marker. After the manual-prompt
-  fix the GPU path verified correct end to end on RADV (copy task + a
-  full translation), so driver failures are the only thing it guards.
+  LONG COPY-TASK self test runs: ~600 tokens of filler prefilled in
+  256-token chunks exactly like the real generation, then 24 greedy tokens
+  reproducing the FIRST sentence from the far end of the context (checked
+  for "rain" + "river"). A tablet Mali driver passed the earlier short
+  one-batch copy but garbled every real translation — corruption in that
+  driver shows only in the chunked/flash-attention shape, which the long
+  test reproduces. Failure keeps the marker and falls back to the CPU;
+  success clears it. A process that dies inside the driver also leaves the
+  marker. Verified on RADV: the long copy reproduces the sentence verbatim
+  and a full GPU translation comes out correct.
 - **LLM keepalive (Android):** `plugins/keepalive` is a local Tauri plugin
   (Rust + Kotlin) holding a quiet foreground service (`dataSync` type,
   notification channel "AI assistant") while a model downloads or
