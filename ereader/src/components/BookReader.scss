@@ -33,8 +33,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 500;
-    pointer-events: none;
+    // tappable: a click shows the full file name in a tooltip bubble
+    pointer-events: auto;
     user-select: none;
+    cursor: pointer;
   }
 
   // the settings gear sits outside the collapsible navbar menu so it is

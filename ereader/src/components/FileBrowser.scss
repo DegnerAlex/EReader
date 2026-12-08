@@ -129,21 +129,8 @@
   text-align: center;
 }
 
-// long-press tooltip with the full file name, anchored to its row
-.file-tooltip {
-  position: fixed;
-  z-index: 25;
-  max-width: min(28rem, calc(100vw - 1rem));
-  padding: 0.5rem 0.75rem;
-  border-radius: 8px;
-  background: var(--md-on-surface);
-  color: var(--md-surface);
-  font-size: 0.875rem;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 22%);
-  pointer-events: none;
-}
+// the long-press tooltip style (.file-tooltip) is shared with the reader
+// top bar now and lives in App.scss
 
 // mobile overrides emit last: they win the cascade
 @include mobile-overrides;

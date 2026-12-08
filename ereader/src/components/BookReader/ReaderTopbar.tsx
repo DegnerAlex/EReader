@@ -15,11 +15,13 @@
  */
 
 // The reader top bar: back to the library, the table-of-contents toggle
-// and the settings (control strip) toggle. A presentational child of the
-// reader; the toggles and their persistence stay with BookReader. The
-// markup and its class hooks live in the parent's BookReader.scss.
+// and the settings (control strip) toggle. The book title shows a tooltip
+// with the full file name on tap/click (truncated in the bar). A
+// presentational child of the reader; the toggles and their persistence
+// stay with BookReader. The markup and its class hooks live in the
+// parent's BookReader.scss.
 
-import {Component} from "preact/compat";
+import {Component, type JSX} from "preact/compat";
 import {Button, Navbar} from "react-bulma-components";
 import {FaChevronLeft, FaGear, FaListUl} from "react-icons/fa6";
 
@@ -33,17 +35,91 @@ interface ReaderTopbarProps {
     onToggleControls: () => void;
 }
 
+interface TipPos {
+    left: number;
+    top: number;
+}
+
 export class ReaderTopbar extends Component<ReaderTopbarProps> {
+    state: {tip: TipPos | null} = {tip: null};
+
+    private titleEl: HTMLElement | null = null;
+    private bubbleEl: HTMLDivElement | null = null;
+    private hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+    componentDidMount() {
+        // any new press, scroll or resize dismisses the tooltip
+        document.addEventListener("pointerdown", this.hideTip);
+        window.addEventListener("scroll", this.hideTip, true);
+        window.addEventListener("resize", this.hideTip);
+    }
+
+    componentWillUnmount() {
+        document.removeEventListener("pointerdown", this.hideTip);
+        window.removeEventListener("scroll", this.hideTip, true);
+        window.removeEventListener("resize", this.hideTip);
+        clearTimeout(this.hideTimer);
+    }
+
+    componentDidUpdate(_prevProps: ReaderTopbarProps, prevState: {tip: TipPos | null}) {
+        // the bubble is measured after render: the long name wraps first
+        if (this.state.tip && !prevState.tip) this.placeTip();
+    }
+
+    // the title is truncated by the bar: tapping it shows the full name in
+    // a clamped bubble, like the library rows do
+    private toggleTip = () => {
+        if (this.state.tip) {
+            this.hideTip();
+            return;
+        }
+        this.setState({tip: {left: 0, top: 0}});
+    };
+
+    private hideTip = () => {
+        clearTimeout(this.hideTimer);
+        if (this.state.tip) this.setState({tip: null});
+    };
+
+    // clamp the bubble into the viewport, centered on the title and flipped
+    // below it near the top edge
+    private placeTip = () => {
+        const title = this.titleEl;
+        const bubble = this.bubbleEl;
+        if (!title || !bubble) return;
+        const t = title.getBoundingClientRect();
+        const b = bubble.getBoundingClientRect();
+        const margin = 8;
+        const left = Math.max(
+            margin,
+            Math.min(t.left + t.width / 2 - b.width / 2, window.innerWidth - b.width - margin),
+        );
+        let top = t.top - b.height - 8;
+        if (top < margin) top = t.bottom + 8;
+        this.setState({tip: {left, top}});
+        this.hideTimer = setTimeout(this.hideTip, 2600);
+    };
+
+    private bubbleRef = (el: HTMLDivElement | null) => {
+        this.bubbleEl = el;
+    };
+
+    private titleRef = (el: HTMLElement | null) => {
+        this.titleEl = el;
+    };
+
     render() {
-        const {
-            bookTitle,
-            tocCount,
-            tocOpen,
-            controlsOpen,
-            onBack,
-            onToggleToc,
-            onToggleControls,
-        } = this.props;
+        const {bookTitle, tocCount, tocOpen, controlsOpen, onBack, onToggleToc, onToggleControls} =
+            this.props;
+        const bubble: JSX.Element | null = this.state.tip && (
+            <div
+                ref={this.bubbleRef}
+                className="file-tooltip"
+                style={{left: `${this.state.tip.left}px`, top: `${this.state.tip.top}px`}}
+            >
+                {bookTitle}
+            </div>
+        );
         return (
             <Navbar className="topbar topbar-plain">
                 <Navbar.Brand>
@@ -70,7 +146,11 @@ export class ReaderTopbar extends Component<ReaderTopbarProps> {
                         </Button>
                     </Navbar.Item>
                 </Navbar.Brand>
-                <div className="book-title" title={bookTitle}>
+                <div
+                    ref={this.titleRef}
+                    className="book-title"
+                    onClick={this.toggleTip}
+                >
                     {bookTitle}
                 </div>
                 <Navbar.Item renderAs="div" className="gear-slot">
@@ -84,6 +164,7 @@ export class ReaderTopbar extends Component<ReaderTopbarProps> {
                         <FaGear/>
                     </Button>
                 </Navbar.Item>
+                {bubble}
             </Navbar>
         );
     }
