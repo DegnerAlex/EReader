@@ -585,6 +585,37 @@ fn ensure_loaded(
     emit: &mut dyn FnMut(LlmEvent),
     gpu: GpuMode,
 ) -> Result<(), String> {
+    let ram = total_ram_bytes();
+    let marker_blocks = path
+        .parent()
+        .map(|dir| dir.join("vulkan-crash").exists())
+        .unwrap_or(false);
+    // llama.cpp's default model params place the model weights in GPU host
+    // buffers whenever a Vulkan device is visible, and the scheduler then
+    // routes the whole graph to that GPU even with ZERO offloaded layers
+    // (the "cpu" mode was never actually CPU - the device log showed
+    // Vulkan compute buffers under n_gpu_layers=0). The only reliable
+    // pure-CPU switch is to hide the Vulkan devices entirely:
+    // GGML_VK_VISIBLE_DEVICES is read once when the backend registry
+    // loads, so the visibility is decided by the FIRST model load of the
+    // process. An empty string registers the backend with no devices.
+    let want_gpu = match gpu {
+        GpuMode::Cpu => false,
+        GpuMode::Gpu => true,
+        GpuMode::Auto => !marker_blocks && ram.map_or(true, |ram| ram >= GPU_OFFLOAD_RAM),
+    };
+    if std::env::var_os("GGML_VK_VISIBLE_DEVICES").is_none() {
+        if want_gpu {
+            // leave unset: all devices visible
+        } else {
+            // safe here: this runs during llama initialization, before any
+            // other thread reads the environment
+            unsafe {
+                std::env::set_var("GGML_VK_VISIBLE_DEVICES", "");
+            }
+        }
+    }
+
     if slot.backend.is_none() {
         slot.backend =
             Some(LlamaBackend::init().map_err(|e| format!("llama backend init failed: {e}"))?);
@@ -605,15 +636,10 @@ fn ensure_loaded(
     // gpu -> cpu) is reloaded, not reused — reusing it would keep running
     // the old backend silently, which is exactly what "the toggle does
     // nothing" bug reports are made of.
-    let ram = total_ram_bytes();
     // the marker (a previous death/corruption inside the driver) is honored
     // in Auto and Cpu; an explicit Gpu preference overrides everything
     // except the self test — the user asked for it, maybe the driver got
     // fixed by an update
-    let marker_blocks = path
-        .parent()
-        .map(|dir| dir.join("vulkan-crash").exists())
-        .unwrap_or(false);
     let can_offload = match gpu {
         GpuMode::Cpu => false,
         GpuMode::Gpu => backend.supports_gpu_offload(),

@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import {Component} from "preact/compat";
+import {Component, type JSX} from "preact/compat";
 import {Button} from "react-bulma-components";
 import {
     FaBolt,
     FaFillDrip,
+    FaGears,
     FaMicrochip,
     FaRotateLeft,
     FaTableColumns,
@@ -52,11 +53,31 @@ export interface ReaderControlsProps extends ReaderControlsValues {
 }
 
 // the GPU preference cycles through these on every click; the descriptions
-// double as the button titles
-const GPU_MODES: Array<{mode: GpuMode; label: string; title: string}> = [
-    {mode: "auto", label: "GPU auto", title: "GPU acceleration: automatic"},
-    {mode: "cpu", label: "CPU", title: "GPU acceleration: off (CPU only)"},
-    {mode: "gpu", label: "GPU", title: "GPU acceleration: forced on"},
+// double as the button titles, the icon changes with the mode
+const GPU_MODES: Array<{
+    mode: GpuMode;
+    label: string;
+    title: string;
+    icon: JSX.Element;
+}> = [
+    {
+        mode: "auto",
+        label: "GPU auto",
+        title: "GPU acceleration: automatic",
+        icon: <FaGears/>,
+    },
+    {
+        mode: "cpu",
+        label: "CPU",
+        title: "GPU acceleration: off (CPU only)",
+        icon: <FaMicrochip/>,
+    },
+    {
+        mode: "gpu",
+        label: "GPU",
+        title: "GPU acceleration: forced on",
+        icon: <FaBolt/>,
+    },
 ];
 
 // the next GPU preference in the auto -> cpu -> gpu cycle
@@ -216,7 +237,7 @@ export class ReaderControls extends Component<ReaderControlsProps> {
                         title={GPU_MODES.find((entry) => entry.mode === gpuMode)?.title}
                         onClick={this.cycleGpuMode}
                     >
-                        <FaBolt/>
+                        {GPU_MODES.find((entry) => entry.mode === gpuMode)?.icon}
                         <span className="model-btn-label">
                             {GPU_MODES.find((entry) => entry.mode === gpuMode)?.label}
                         </span>
