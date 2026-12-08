@@ -55,10 +55,18 @@ export class SelectionRunner {
 
     // while a result panel is open, a new selection immediately reruns the
     // same action on the new text (e.g. translating paragraphs one after
-    // another without touching the menu again)
+    // another without touching the menu again, or Android's drag handles
+    // editing the selection under the open panel)
     handleSelection = (info: SelectionInfo | null) => {
         const aiResult = this.deps.currentResult();
         if (info && aiResult && info.text.trim()) {
+            // selectionchange also fires for our own programmatic sentence
+            // selects and for identical re-reports — only a text change
+            // may restart the generation
+            if (info.text === this.lastSelection?.text) {
+                this.deps.setSelection(info);
+                return;
+            }
             this.run(aiResult.action, info);
             return;
         }

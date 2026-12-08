@@ -275,18 +275,30 @@ export class PaginatedReader
       // was actually interacted with
       const onPointerUp = () => reportIframeSelection(win);
       const onKeyUp = () => reportIframeSelection(win);
+      // Android edits the selection through the native drag handles, which
+      // never produce a pointerup inside the frame — selectionchange is the
+      // only signal for the edited selection (debounced, the handles move
+      // continuously)
+      let selChangeTimer: ReturnType<typeof setTimeout> | undefined;
+      const onSelectionChange = () => {
+        clearTimeout(selChangeTimer);
+        selChangeTimer = setTimeout(() => reportIframeSelection(win), 250);
+      };
       const onClick = (e: MouseEvent) => {
         this.handleContentClick();
         selectIframeSentence(e, win);
       };
       win.addEventListener("pointerup", onPointerUp);
       win.addEventListener("keyup", onKeyUp);
+      win.addEventListener("selectionchange", onSelectionChange);
       win.addEventListener("contextmenu", onIframeContextMenu);
       win.addEventListener("click", onClick);
       disposersFrame.push(() => {
         win.removeEventListener("pointerup", onPointerUp);
         win.removeEventListener("keyup", onKeyUp);
+        win.removeEventListener("selectionchange", onSelectionChange);
         win.removeEventListener("click", onClick);
+        clearTimeout(selChangeTimer);
       });
       disposersFrame.push(
         attachLongPress(win, () => win.document, (sentence) => {

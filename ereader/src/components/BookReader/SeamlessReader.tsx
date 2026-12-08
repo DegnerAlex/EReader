@@ -618,6 +618,21 @@ export class SeamlessReader
       container.removeEventListener("keyup", reportSelection);
       container.removeEventListener("contextmenu", onContextMenu);
     });
+
+    // Android edits the selection through the native drag handles, which
+    // never produce a pointerup on this container — the only way to see the
+    // edited selection is the document's selectionchange event. Debounced:
+    // while the handles move it fires continuously.
+    let selChangeTimer: ReturnType<typeof setTimeout> | undefined;
+    const onSelectionChange = () => {
+      clearTimeout(selChangeTimer);
+      selChangeTimer = setTimeout(reportSelection, 250);
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    disposers.push(() => {
+      document.removeEventListener("selectionchange", onSelectionChange);
+      clearTimeout(selChangeTimer);
+    });
   }
 
   private buildTocMap(generation: number) {
