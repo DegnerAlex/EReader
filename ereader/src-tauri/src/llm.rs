@@ -38,6 +38,7 @@ use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
 use llama_cpp_2::model::params::LlamaModelParams;
 use llama_cpp_2::LlamaModelLoadError;
+use llama_cpp_2::token::logit_bias::LlamaLogitBias;
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 
@@ -1026,6 +1027,24 @@ fn generate(
         LlamaSampler::top_p(0.9, 32),
         LlamaSampler::dist(SEED),
     ]);
+    // Some passages make the model open with an end-of-turn token (the
+    // classic "All rights reserved" is a document terminator in training
+    // data), which yields an instant empty answer. The FIRST token is
+    // sampled through an EOG-suppressing logit bias so the answer always
+    // starts; the regular sampler takes over from the second token on,
+    // keeping natural stopping intact.
+    let eog_biases: Vec<LlamaLogitBias> = (0..model.vocab().n_tokens())
+        .map(LlamaToken)
+        .filter(|t| model.vocab().is_eog(*t))
+        .map(|t| LlamaLogitBias::new(t, f32::NEG_INFINITY))
+        .collect();
+    let mut first_sampler = LlamaSampler::chain_simple([
+        LlamaSampler::logit_bias(model.vocab().n_tokens(), &eog_biases),
+        LlamaSampler::temp(action.temperature()),
+        LlamaSampler::top_p(0.9, 32),
+        LlamaSampler::dist(SEED),
+    ]);
+    let mut first = true;
 
     let mut out = String::new();
     let mut flusher = Utf8Flusher::new();
@@ -1040,7 +1059,15 @@ fn generate(
         if produced >= MAX_NEW_TOKENS {
             break;
         }
-        let token: LlamaToken = sampler.sample(&ctx, batch.n_tokens() - 1);
+        let token: LlamaToken = if first {
+            // the EOG-suppressing sampler only owns the opening token; its
+            // state is discarded, the regular sampler handles everything else
+            let token = first_sampler.sample(&ctx, batch.n_tokens() - 1);
+            first = false;
+            token
+        } else {
+            sampler.sample(&ctx, batch.n_tokens() - 1)
+        };
         sampler.accept(token);
         if first_token.is_none() {
             first_token = Some(token);
@@ -1413,9 +1440,11 @@ mod tests {
         let text = generate(
             &mut slot,
             action,
-            "The rain had not stopped for three days, and the river behind \
-             the house had grown wide and brown."
-                .into(),
+            std::env::var("EREADER_TEST_TEXT").unwrap_or_else(|_| {
+                "The rain had not stopped for three days, and the river behind \
+                 the house had grown wide and brown."
+                    .into()
+            }),
             &lang,
             &never_cancelled,
             &channel,
