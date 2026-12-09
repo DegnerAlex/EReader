@@ -25,6 +25,11 @@ telemetry.
 - **Progress footer** — a progress bar with a percentage readout.
 - **Keyboard** (desktop) — `←` / `→` turn the page, `Esc` closes the open
   overlay or the book.
+- **Full title on tap** — the top bar truncates the name; tapping it shows
+  the full file name in a clamped bubble.
+- **GPU acceleration, your call** — a three-state button in the settings
+  strip (Auto / CPU / GPU) with a per-device RAM plan and a self-check that
+  keeps misbehaving GPU drivers from producing garbage.
 
 ### Typography
 
@@ -61,6 +66,8 @@ and is remembered between sessions.
   the full name in a tooltip bubble.
 - **Live folder** — on the desktop the open folder is watched and the list
   refreshes itself when files appear or change.
+- **Pull-to-refresh** — on phones the list reloads when you swipe it down
+  from the top, with a spinner while the folder is being re-read.
 
 ### Command line (desktop)
 
@@ -138,6 +145,10 @@ the only network access in the whole app is the one-time model download.
 - The `.aab` bundle is the same build for Google Play uploads.
 - Edge-to-edge layout for both orientations; the hardware back button is
   wired to the app.
+- **Open with any e-book file**: the app registers itself for `epub`,
+  `mobi`, `azw3`, `azw`, `fb2`, `fbz` and `cbz` — tapping a book in a file
+  manager, mail client or messenger opens it straight in the reader; the
+  reading position is kept per file (same file → same place).
 
 ### Linux (x86_64)
 
