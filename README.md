@@ -5,7 +5,7 @@ and [foliate-js](https://github.com/johnfactotum/foliate-js), with an
 on-device AI assistant (Gemma via llama.cpp) — no account, no cloud, no
 telemetry.
 
-<img width="600" alt="image" src="https://github.com/user-attachments/assets/77bb4450-3522-4d64-b578-b3700a9a1ffb" />
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/77bb4450-3522-4d64-b578-b3700a9a1ffb" />
 
 
 ## Features
