@@ -48,6 +48,7 @@ import {FileTopbar} from "./FileBrowser/FileTopbar";
 import {FileRow} from "./FileBrowser/FileRow";
 import {FileWelcome} from "./FileBrowser/FileWelcome";
 import {LongPressTip} from "./FileBrowser/long-press";
+import {PullToRefresh} from "./FileBrowser/PullToRefresh";
 import "./FileBrowser.scss";
 
 // browser / device flavor is fixed for the whole session
@@ -90,10 +91,8 @@ interface FileBrowserState {
         top: number;
         bottom: number;
     } | null;
-    // pull-to-refresh (mobile): current pull distance in px and whether a
-    // swipe-past-threshold reload is running
-    pullDistance: number;
-    refreshing: boolean;
+    // pull-to-refresh (mobile): handled entirely by the PullToRefresh
+    // controller — its own DOM, no framework state involved
 }
 
 // sort comparators, shared by the flat list and the recursive scan
@@ -114,8 +113,6 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         dateSort: "off",
         deepScan: false,
         tip: null,
-        pullDistance: 0,
-        refreshing: false,
     };
 
     private unwatchFolder: (() => void) | null = null;
@@ -123,65 +120,24 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
     // the library root chosen via the dialog; navigation never goes above it
     private rootFolder: string | null = null;
 
-    // ── pull-to-refresh (mobile) ────────────────────────────────────────
-    // touch listeners live on the scroll container; the pull is recognized
-    // only when the list is already at the top, re-anchored while the list
-    // still scrolls
+    // the scroll container; the pull-to-refresh controller attaches to it
+    // on mobile
     private workspaceEl: HTMLElement | null = null;
-    private pullStartY = 0;
-    private pulling = false;
-    private static readonly PULL_THRESHOLD = 64;
-    private static readonly PULL_MAX = 96;
 
     private workspaceRef = (el: HTMLElement | null) => {
         this.workspaceEl = el;
     };
 
-    private onTouchStart = (e: TouchEvent) => {
-        if (this.state.refreshing) return;
-        this.pullStartY = e.touches[0].clientY;
-        this.pulling = false;
-    };
-
-    private onTouchMove = (e: TouchEvent) => {
-        const el = this.workspaceEl;
-        if (!el || this.state.refreshing) return;
-        const y = e.touches[0].clientY;
-        // while the list scrolls, re-anchor: the pull starts at scrollTop 0
-        if (!this.pulling && el.scrollTop > 0) {
-            this.pullStartY = y;
-            return;
-        }
-        const dy = y - this.pullStartY;
-        if (dy <= 0) {
-            if (this.pulling && this.state.pullDistance !== 0) {
-                this.setState({pullDistance: 0});
-            }
-            return;
-        }
-        // the swipe owns the gesture now: stop the page scroll behind it
-        this.pulling = true;
-        e.preventDefault();
-        const dist = Math.min(dy * 0.55, FileBrowser.PULL_MAX);
-        if (dist !== this.state.pullDistance) this.setState({pullDistance: dist});
-    };
-
-    private onTouchEnd = () => {
-        if (!this.pulling) return;
-        this.pulling = false;
-        if (this.state.pullDistance >= FileBrowser.PULL_THRESHOLD) {
-            void this.refreshList();
-        } else if (this.state.pullDistance !== 0) {
-            this.setState({pullDistance: 0});
-        }
-    };
-
     private refreshList = async () => {
-        if (this.state.refreshing || this.state.folder === null) return;
-        this.setState({refreshing: true, pullDistance: 0});
+        if (this.state.folder === null) {
+            // the welcome screen has nothing to reload: shut the indicator
+            this.pull.done();
+            return;
+        }
         await this.loadFolder(this.state.folder);
-        this.setState({refreshing: false});
+        this.pull.done();
     };
+
     // mobile: id of the picked scoped-storage root
     private rootFolderId: string | null = null;
 
@@ -193,19 +149,19 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         open: (name) => void this.openEntry(name),
     });
 
+    // the pull-to-refresh gesture: the swipe geometry, the indicator DOM and
+    // its animation live in the controller; it only asks for the reload here
+    private pull = new PullToRefresh({
+        refresh: () => void this.refreshList(),
+    });
+
     componentDidMount() {
         // capture phase: the list scrolls itself, so a scroll does not bubble
         window.addEventListener("scroll", this.hideTip, true);
         window.addEventListener("resize", this.hideTip);
         document.addEventListener("pointerdown", this.onDocumentPress);
         // pull-to-refresh is a touch gesture: wired only on mobile
-        if (mobile && this.workspaceEl) {
-            const el = this.workspaceEl;
-            el.addEventListener("touchstart", this.onTouchStart, {passive: true});
-            el.addEventListener("touchmove", this.onTouchMove, {passive: false});
-            el.addEventListener("touchend", this.onTouchEnd);
-            el.addEventListener("touchcancel", this.onTouchEnd);
-        }
+        if (mobile && this.workspaceEl) this.pull.attach(this.workspaceEl);
         this.restoreLibrary();
     }
 
@@ -213,13 +169,7 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
         window.removeEventListener("scroll", this.hideTip, true);
         window.removeEventListener("resize", this.hideTip);
         document.removeEventListener("pointerdown", this.onDocumentPress);
-        if (mobile && this.workspaceEl) {
-            const el = this.workspaceEl;
-            el.removeEventListener("touchstart", this.onTouchStart);
-            el.removeEventListener("touchmove", this.onTouchMove);
-            el.removeEventListener("touchend", this.onTouchEnd);
-            el.removeEventListener("touchcancel", this.onTouchEnd);
-        }
+        if (mobile) this.pull.detach();
         this.unwatchFolder?.();
         this.press.dispose();
     }
@@ -591,19 +541,10 @@ export class FileBrowser extends Component<FileBrowserProps, FileBrowserState> {
     };
 
     private renderList() {
-        const {folder, entries, deepScan, pullDistance, refreshing} = this.state;
+        const {folder, entries, deepScan} = this.state;
         if (folder === null) return <FileWelcome/>;
-        const showPull = mobile && (pullDistance > 0 || refreshing);
         return (
             <div className="file-list">
-                {showPull && (
-                    <div
-                        className={"pull-refresh" + (refreshing ? " refreshing" : "") + (pullDistance >= FileBrowser.PULL_THRESHOLD ? " ready" : "")}
-                        style={refreshing ? undefined : {height: `${pullDistance}px`}}
-                    >
-                        <span className="pull-spinner"/>
-                    </div>
-                )}
                 {/* jump to the parent folder, hidden at the library root
             and in the recursive library view */}
                 {!deepScan && this.parentWithinRoot() != null && (
