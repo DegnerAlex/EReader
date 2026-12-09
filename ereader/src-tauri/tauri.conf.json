@@ -30,6 +30,45 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "epub"
+        ],
+        "name": "EPUB e-book",
+        "mimeType": "application/epub+zip"
+      },
+      {
+        "ext": [
+          "mobi"
+        ],
+        "name": "MOBI e-book",
+        "mimeType": "application/x-mobipocket-ebook"
+      },
+      {
+        "ext": [
+          "azw3",
+          "azw"
+        ],
+        "name": "Kindle e-book",
+        "mimeType": "application/vnd.amazon.ebook"
+      },
+      {
+        "ext": [
+          "fb2",
+          "fbz"
+        ],
+        "name": "FictionBook e-book",
+        "mimeType": "application/x-fictionbook+xml"
+      },
+      {
+        "ext": [
+          "cbz"
+        ],
+        "name": "Comic book archive",
+        "mimeType": "application/vnd.comicbook+zip"
+      }
     ]
   }
 }
