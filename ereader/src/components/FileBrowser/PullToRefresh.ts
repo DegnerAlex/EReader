@@ -31,9 +31,9 @@ export interface PullToRefreshDeps {
 }
 
 // swipe distance (after damping) that triggers the reload
-export const PULL_THRESHOLD = 64;
+const PULL_THRESHOLD = 64;
 // the indicator never grows beyond this
-export const PULL_MAX = 96;
+const PULL_MAX = 96;
 // touch delta → indicator px: 1.1 keeps the list glued to the finger
 // (the earlier 0.55 made the list lag halfway behind the hand)
 const PULL_DAMPING = 1.1;
@@ -58,6 +58,7 @@ export class PullToRefresh {
 
     /** creates the indicator and wires the touch listeners on the container */
     attach(el: HTMLElement) {
+        if (this.node) return;
         this.el = el;
         const node = document.createElement("div");
         node.className = "pull-refresh";
@@ -103,6 +104,10 @@ export class PullToRefresh {
 
     private onTouchStart = (e: TouchEvent) => {
         if (this.busy) return;
+        // a quick re-grab during the snap-back must not drag through the
+        // release transition: clear it and follow the finger plainly
+        clearTimeout(this.releaseTimer);
+        this.node?.classList.remove("releasing");
         this.pullStartY = e.touches[0].clientY;
         this.pulling = false;
     };
@@ -148,6 +153,7 @@ export class PullToRefresh {
     private closeNode() {
         const node = this.node;
         if (!node) return;
+        node.classList.remove("refreshing");
         node.classList.add("releasing");
         node.style.height = "0px";
         this.spinner?.style.setProperty("opacity", "0");
@@ -160,7 +166,6 @@ export class PullToRefresh {
     private setProgress(distance: number) {
         this.progress = distance;
         // coalesce the touchmove storm into one style write per frame
-        this.lastDistance = distance;
         if (!this.raf) {
             this.raf = requestAnimationFrame(() => {
                 this.raf = 0;
@@ -169,14 +174,11 @@ export class PullToRefresh {
         }
     }
 
-    private lastDistance = 0;
-
     private applyProgress() {
         if (!this.node || !this.spinner) return;
-        const distance = this.lastDistance;
-        this.node.style.height = `${distance}px`;
+        this.node.style.height = `${this.progress}px`;
         // the spinner brightens as the pull approaches the threshold
-        const ready = Math.min(1, distance / PULL_THRESHOLD);
+        const ready = Math.min(1, this.progress / PULL_THRESHOLD);
         this.spinner.style.opacity = String(0.45 + 0.55 * ready);
     }
 }
