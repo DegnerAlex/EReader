@@ -65,4 +65,57 @@ impl<R: Runtime> Keepalive<R> {
             .map(|_: serde_json::Value| ())
             .map_err(Into::into)
     }
+
+    /// The file uri of the activity's current intent (`None` when the app
+    /// was not opened through an open-with intent).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::PluginInvoke`] if the keepalive plugin is not
+    /// registered.
+    #[cfg(target_os = "android")]
+    pub fn open_uri(&self) -> crate::Result<Option<String>> {
+        let Some(handle) = &self.0 else {
+            return Ok(None);
+        };
+        handle
+            .run_mobile_plugin::<OpenUriReply>("openUri", serde_json::json!({}))
+            .map(|reply| reply.uri)
+            .map_err(Into::into)
+    }
+
+    /// Reads a file uri delivered through an open-with intent.
+    ///
+    /// # Errors
+    ///
+    /// Returns the plugin invoke error (read failures surface from the
+    /// Kotlin side through it).
+    #[cfg(target_os = "android")]
+    pub fn read_uri(&self, uri: &str) -> crate::Result<OpenedFile> {
+        let Some(handle) = &self.0 else {
+            return Ok(OpenedFile {
+                name: String::new(),
+                data: Vec::new(),
+            });
+        };
+        handle
+            .run_mobile_plugin::<OpenedFile>(
+                "readUri",
+                serde_json::json!({ "uri": uri }),
+            )
+            .map_err(Into::into)
+    }
+}
+
+/// A file delivered through an open-with intent: its display name and the
+/// bytes read from the content resolver (one entry per byte, 0..255).
+#[derive(serde::Deserialize)]
+pub struct OpenedFile {
+    pub name: String,
+    pub data: Vec<u32>,
+}
+
+#[derive(serde::Deserialize)]
+struct OpenUriReply {
+    uri: Option<String>,
 }
