@@ -52,7 +52,44 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  // the mobile pull-to-refresh owns the top overscroll
+  overscroll-behavior-y: contain;
   padding: 1rem;
+}
+
+// pull-to-refresh indicator (mobile): grows with the swipe above the list,
+// switches to a steady spinner while the reload runs
+.pull-refresh {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  transition: none;
+}
+
+.pull-refresh.refreshing {
+  height: 3.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.pull-spinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2.5px solid var(--md-primary);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: pull-spin 0.8s linear infinite;
+  opacity: 0.45;
+}
+
+.pull-refresh.ready .pull-spinner {
+  opacity: 1;
+}
+
+@keyframes pull-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 // Material-style list: rows with rounded corners, icons in tinted circles
