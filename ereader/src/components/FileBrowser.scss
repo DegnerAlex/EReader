@@ -57,17 +57,24 @@
   padding: 1rem;
 }
 
-// pull-to-refresh indicator (mobile): grows with the swipe above the list,
-// switches to a steady spinner while the reload runs
+// pull-to-refresh indicator (mobile): the DOM node is created and driven
+// directly by the PullToRefresh controller (rAF style writes during the
+// pull). Transitions apply on release only — snap shut or settle into the
+// steady refreshing spinner.
 .pull-refresh {
   display: flex;
   justify-content: center;
   align-items: center;
+  height: 0;
   overflow: hidden;
-  transition: none;
+}
+
+.pull-refresh.releasing {
+  transition: height 0.125s ease-out;
 }
 
 .pull-refresh.refreshing {
+  transition: height 0.125s ease-out;
   height: 3.25rem;
   margin-bottom: 0.5rem;
 }
@@ -79,11 +86,7 @@
   border-top-color: transparent;
   border-radius: 50%;
   animation: pull-spin 0.8s linear infinite;
-  opacity: 0.45;
-}
-
-.pull-refresh.ready .pull-spinner {
-  opacity: 1;
+  transition: opacity 0.15s linear;
 }
 
 @keyframes pull-spin {
