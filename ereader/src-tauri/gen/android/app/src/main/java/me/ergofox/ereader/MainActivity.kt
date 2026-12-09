@@ -16,6 +16,7 @@
 
 package me.ergofox.ereader
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
@@ -55,6 +56,32 @@ class MainActivity : TauriActivity() {
         }
       }
     })
+    // cold start through an open-with intent: the uri is re-deliverable via
+    // activity.intent, the frontend picks it up with take_open_uri
+    openWithIntent(intent)
+  }
+
+  // a warm start (the task already exists) delivers the file through
+  // onNewIntent; forward it into the running webview
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    // activity.intent is what the take_open_uri command reads on boot
+    setIntent(intent)
+    openWithIntent(intent)
+  }
+
+  /** forwards the file uri into the webview when it is already running;
+   *  cold start relies on activity.intent (take_open_uri) instead */
+  private fun openWithIntent(intent: Intent?) {
+    val uri = intent?.data?.toString() ?: return
+    val webview = findWebView(window.decorView) ?: return
+    val escaped = uri.replace("\\", "\\\\").replace("'", "\\'")
+    webview.evaluateJavascript(
+      "(function (u) { window.__androidOpenUri = u; " +
+        "if (typeof window.__androidOpenUriHandler === 'function') { " +
+        "window.__androidOpenUriHandler(u); window.__androidOpenUri = null; } })('$escaped')",
+      null,
+    )
   }
 
   private fun findWebView(view: View): WebView? {

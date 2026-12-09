@@ -41,6 +41,8 @@ pub use error::{Error, Result};
 #[cfg(desktop)]
 pub use desktop::Keepalive;
 #[cfg(mobile)]
+pub use mobile::OpenedFile;
+#[cfg(mobile)]
 pub use mobile::Keepalive;
 
 /// Extensions to [`tauri::App`], [`tauri::AppHandle`] and friends to reach

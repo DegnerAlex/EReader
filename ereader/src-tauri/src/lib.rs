@@ -58,7 +58,9 @@ pub fn run() {
             llm::llm_prepare,
             llm::llm_generate,
             llm::llm_cancel,
-            cli::cli_book
+            cli::cli_book,
+            cli::take_open_uri,
+            cli::read_intent_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -54,3 +54,63 @@ pub fn open_book(app: &tauri::AppHandle, path: &str) {
 pub fn cli_book() -> Option<String> {
     book_from_args(std::env::args())
 }
+
+/// the file uri the current activity intent carries (Android open-with);
+/// null when the app was started from the launcher. The frontend consumes
+/// it once on boot; warm intents reach it through MainActivity's JS bridge
+#[tauri::command]
+pub async fn take_open_uri(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_keepalive::KeepaliveExt;
+        tauri::async_runtime::spawn_blocking(move || {
+            app.keepalive()
+                .open_uri()
+                .map_err(|e| format!("take_open_uri: {e}"))
+        })
+        .await
+        .map_err(|e| format!("take_open_uri: {e}"))?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(None)
+    }
+}
+
+/// reads a file delivered through an open-with intent (Android: the uri
+/// goes through the content resolver; the bytes arrive as one entry per
+/// byte, 0..255)
+#[tauri::command]
+pub async fn read_intent_file(
+    app: tauri::AppHandle,
+    uri: String,
+) -> Result<IntentFile, String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri_plugin_keepalive::KeepaliveExt;
+        tauri::async_runtime::spawn_blocking(move || {
+            app.keepalive()
+                .read_uri(&uri)
+                .map(|file| IntentFile {
+                    name: file.name,
+                    data: file.data,
+                })
+                .map_err(|e| format!("read_intent_file: {e}"))
+        })
+        .await
+        .map_err(|e| format!("read_intent_file: {e}"))?
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, uri);
+        Err("intent files are only supported on mobile".into())
+    }
+}
+
+/// the payload of [`read_intent_file`] as the frontend receives it
+#[derive(serde::Serialize)]
+pub struct IntentFile {
+    pub name: String,
+    pub data: Vec<u32>,
+}

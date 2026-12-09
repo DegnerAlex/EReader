@@ -67,6 +67,15 @@ class App extends Component<Record<string, never>, AppState> {
         void this.openCliBook(event.payload),
       );
     }
+    // Android open-with: an intent file arrives either cold (the activity
+    // intent, consumed via take_open_uri) or warm (MainActivity forwards
+    // the uri through window.__androidOpenUriHandler)
+    if (isMobile()) {
+      void this.takeAndroidOpenUri();
+      (window as any).__androidOpenUriHandler = (uri: string) => {
+        void this.openAndroidUri(uri);
+      };
+    }
   }
 
   // ── CLI interface ─────────────────────────────────────────────────────────
@@ -97,10 +106,49 @@ class App extends Component<Record<string, never>, AppState> {
     }
   };
 
+  // ── Android open-with interface ─────────────────────────────────────────
+
+  // the uri of the session currently shown, so re-delivered intents for the
+  // same file do not restart the reader; session === null clears it
+  private lastIntentUri: string | null = null;
+
+  // consumed once on boot: the uri the activity was started with
+  private takeAndroidOpenUri = async () => {
+    try {
+      const uri = await invoke<string | null>("take_open_uri");
+      if (uri) await this.openAndroidUri(uri);
+    } catch (e) {
+      // tolerate older builds or stubbed backends without the command
+      console.error("take_open_uri failed", e);
+    }
+  };
+
+  private openAndroidUri = async (uri: string) => {
+    if (uri === this.lastIntentUri) return;
+    this.reportError("");
+    try {
+      const file = await invoke<{name: string; data: number[]}>("read_intent_file", {
+        uri,
+      });
+      if (!isEbook(file.name)) {
+        this.reportError(`"${file.name}" is not a supported e-book format`);
+        return;
+      }
+      const data = new Uint8Array(file.data);
+      this.lastIntentUri = uri;
+      // the uri doubles as the position key: the reader saves and restores
+      // the position for intent-opened books just like for library books
+      this.setState({ session: { name: file.name, data, positionKey: `intent:${uri}` } });
+    } catch (e) {
+      this.reportError("openIntent: " + String((e as Error)?.stack ?? e));
+    }
+  };
+
   private closeBook = () => {
     // BookReader saves the position and tears the reading session down in
     // its unmount; the model dialog belongs to the reader session
     this.pickerRef.current?.hide();
+    this.lastIntentUri = null;
     this.setState({ session: null });
   };
 
