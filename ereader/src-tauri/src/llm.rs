@@ -267,12 +267,16 @@ impl LlmAction {
     }
 
     fn instruction(self, lang: &str) -> String {
+        // the generative actions must not append a "**Translation:**" block
+        // (a self-translation of the answer); SelectionRunner also cuts it
+        const NO_EXTRAS: &str = "Output only the answer itself: no headings, \
+            no markdown formatting and no translation section.";
+
         match self {
             Self::Explain => format!(
                 "Explain what the following passage from a book means. \
                  Write the explanation in {lang}. Keep it to 2-4 sentences. \
-                 Output only the explanation itself: no headings, no markdown \
-                 formatting and no translation section."
+                 {NO_EXTRAS}"
             ),
             Self::Translate => format!(
                 "Translate the input text into {lang}. \
@@ -284,8 +288,7 @@ impl LlmAction {
             Self::Summarize => format!(
                 "Summarize the following passage from a book. Write the \
                  summary in {lang}. Keep it to 2-3 sentences. \
-                 Output only the summary itself: no headings, no markdown \
-                 formatting and no translation section."
+                 {NO_EXTRAS}"
             ),
         }
     }

@@ -18,7 +18,6 @@
 // showing the extra block (and not lose the panel when it cancels the run).
 
 import {
-  BOOK_PATH,
   checker,
   launch,
   openApp,

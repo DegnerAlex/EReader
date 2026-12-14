@@ -152,7 +152,6 @@ export class SelectionRunner {
                                     // freeze the answer before it and stop
                                     // generating
                                     acc = cut;
-                                    pendingWs = "";
                                     cutOff = true;
                                     void cancelLlm();
                                 }
