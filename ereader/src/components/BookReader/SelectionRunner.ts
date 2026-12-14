@@ -23,6 +23,22 @@
 import type {AiResult, LlmActionName, SelectionInfo} from "./llm";
 import {cancelLlm, runLlm} from "./llm";
 
+// Gemma sometimes appends a "**Translation:**" block (a self-translation of
+// the answer into the book language) after explain/summarize answers. The
+// prompt forbids it, but the model does not always listen — this guard cuts
+// the answer at the marker line. The marker must be a bold heading or a
+// "Translation:" label, so a sentence that merely mentions the word is safe.
+// Applies to explain/summarize only: for the translate action such a line
+// could be part of the requested output.
+const TRANSLATION_MARKER =
+    /(?:^|\n)[ \t]*(?:\*{2}[ \t]*(?:Translation|Перевод)\b[^*\n]*\*{2}|(?:Translation|Перевод)[ \t]*:)[^\n]*/i;
+
+/** Truncates `text` before a self-translation marker line, if one is present. */
+function cutTranslationMarker(text: string): string {
+    const match = text.match(TRANSLATION_MARKER);
+    return match ? text.slice(0, match.index).replace(/\n+$/, "") : text;
+}
+
 // the session values are read at call time: this.state can lag behind a
 // running stream, so they must not be snapshotted at construction
 export interface SelectionRunnerDeps {
@@ -116,6 +132,10 @@ export class SelectionRunner {
                 acc += pendingWs + visible;
                 pendingWs = ws;
             };
+            // set when the marker guard cuts the answer: the follow-up
+            // "cancelled" error must finalize the truncated panel instead of
+            // closing it
+            let cutOff = false;
             try {
                 await runLlm(
                     action,
@@ -123,14 +143,36 @@ export class SelectionRunner {
                     (event) => {
                         if (this.deps.disposed() || seq !== this.seq) return;
                     if (event.type === "token") {
-                        applyPiece(event.text);
-                        update({text: acc, loading: true, error: null});
+                        if (!cutOff) {
+                            applyPiece(event.text);
+                            if (action !== "translate") {
+                                const cut = cutTranslationMarker(acc);
+                                if (cut !== acc) {
+                                    // the self-translation block started:
+                                    // freeze the answer before it and stop
+                                    // generating
+                                    acc = cut;
+                                    cutOff = true;
+                                    void cancelLlm();
+                                }
+                            }
+                            update({text: acc, loading: true, error: null});
+                        }
                     } else if (event.type === "done") {
                         // the backend already trims: identical to what the
-                        // stream showed, so the panel never reflows here
-                        update({text: acc || event.text, loading: false, error: null});
+                        // stream showed, so the panel never reflows here.
+                        // The marker cut is applied again in case the block
+                        // arrived in the last token batch.
+                        const text = cutTranslationMarker(acc || event.text);
+                        update({text, loading: false, error: null});
                     } else if (event.type === "error") {
                         if (/cancelled/i.test(event.message)) {
+                            if (cutOff) {
+                                // our own marker guard did the cancelling:
+                                // keep the truncated answer on the panel
+                                update({text: acc, loading: false, error: null});
+                                return;
+                            }
                             this.deps.patchResult(null);
                         } else {
                             update({text: "", loading: false, error: event.message});
