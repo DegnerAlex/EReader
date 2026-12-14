@@ -32,8 +32,9 @@ ERUN = docker compose run --rm $(1) ereader sh -c '$(2)'
 #     make android-release ANDROID_TARGETS="--target aarch64"
 ANDROID_TARGETS := --target aarch64 --target armv7 --target i686 --target x86_64
 
-# bundler names as understood by `cargo tauri build --bundles`
-BUNDLES_ALL := appimage,deb,rpm
+# bundler names as understood by `cargo tauri build --bundles`: every bundle
+# type Tauri supports on Linux
+BUNDLES_ALL := appimage,deb,rpm,pacman
 
 # the container builds as root; chown the bundles back to the host user so
 # they can be opened, moved and deleted from the host.
@@ -83,11 +84,13 @@ GUARD_VERSION = test -n "$(VERSION)" || { echo "version not found in $(TAURI_CON
 # assets produced by `make linux-release`
 RELEASE_ASSETS := ereader/src-tauri/target/release/bundle/appimage/ereader_$(VERSION)_amd64.AppImage \
                   ereader/src-tauri/target/release/bundle/deb/ereader_$(VERSION)_amd64.deb \
-                  ereader/src-tauri/target/release/bundle/rpm/ereader-$(VERSION)-1.x86_64.rpm
-# optional Android artifacts from `make android-release`: the APK for direct
-# installation and the AAB (App Bundle) for the Google Play upload
-RELEASE_APK := ereader/src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
-RELEASE_AAB := ereader/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+                  ereader/src-tauri/target/release/bundle/rpm/ereader-$(VERSION)-1.x86_64.rpm \
+                  $(wildcard ereader/src-tauri/target/release/bundle/pacman/*.tar.*)
+# optional Android artifacts from `make android-release`: every release APK
+# the build produced (the universal one plus one per ABI) and the AAB (App
+# Bundle) for the Google Play upload
+RELEASE_APKS := $(sort $(wildcard ereader/src-tauri/gen/android/app/build/outputs/apk/*/release/app-*-release.apk))
+RELEASE_AABS := $(wildcard ereader/src-tauri/gen/android/app/build/outputs/bundle/*/release/*.aab)
 
 .PHONY: android-init android-release linux-release \
 	clean clean-build clean-bundles docker-clean \
@@ -133,18 +136,21 @@ icons:
 # The LLM model is NOT bundled: the app downloads it into its data dir on
 # first start (see src-tauri/src/llm.rs).
 #
-# All bundles at once:
+# All bundles at once (AppImage, deb, rpm, pacman — every bundle type Tauri
+# supports on Linux):
 #     make linux-release
 # A single bundle (same shape as the single-ABI android builds; a misspelled
 # bundle name fails in `cargo tauri build`, not silently):
 #     make linux-release-appimage
 #     make linux-release-deb
 #     make linux-release-rpm
+#     make linux-release-pacman
 #
 # Output (ereader/src-tauri/target/release/bundle/):
 #   appimage/ereader_<version>_amd64.AppImage
 #   deb/ereader_<version>_amd64.deb
 #   rpm/ereader-<version>-1.x86_64.rpm
+#   pacman/ereader_<version>_x86_64.pkg.tar.<gz|zst>
 #
 # The bundle files are written by the container as root; the targets chown
 # them back to the host user. To remove them:
@@ -216,7 +222,7 @@ docker-clean:
 #
 # Create the release (tag v<version>, notes generated from the commits):
 #     make release-create
-# Upload the built bundles (AppImage, deb, rpm, APK, AAB) to an existing
+# Upload the built bundles (AppImage, deb, rpm, pacman) to an existing
 # release:
 #     make release-upload
 # Both at once:
@@ -250,8 +256,8 @@ release-create:
 			--verify-tag; \
 	fi
 
-# upload the built bundles (AppImage, deb, rpm) and, if present, the Android
-# APK and AAB
+# upload the built bundles (AppImage, deb, rpm, pacman) and, if present, the
+# Android APKs (universal + per-ABI) and AAB
 release-upload:
 	@$(GUARD_VERSION)
 	@missing=; for f in $(RELEASE_ASSETS); do \
@@ -261,10 +267,12 @@ release-upload:
 		echo "missing bundles:$$missing — run 'make linux-release' first"; exit 1; \
 	fi
 	@assets="$(RELEASE_ASSETS)"; \
-	if [ -f "$(RELEASE_APK)" ]; then assets="$$assets $(RELEASE_APK)"; fi; \
-	if [ -f "$(RELEASE_AAB)" ]; then assets="$$assets $(RELEASE_AAB)"; fi; \
+	for f in $(RELEASE_APKS) $(RELEASE_AABS); do \
+		[ -f "$$f" ] && assets="$$assets $$f"; \
+	done; \
 	echo "uploading: $$assets"; \
 	gh release upload "$(RELEASE_TAG)" $$assets --clobber
 
 # create the release and upload the bundles in one go
 release: release-create release-upload
+

@@ -128,7 +128,7 @@ owned by the host user.
 | Single test | `BASE_URL=http://127.0.0.1:8123 BROWSER=webkit node tests/e2e/<name>.mjs` |
 | Rust check | `docker compose run --rm --no-deps ereader cargo check` |
 | Android release | `make android-release` (models are not bundled; the picker downloads one on first start) |
-| Linux bundles | `make linux-release` (AppImage + deb + rpm), or `make linux-release-appimage` / `linux-release-deb` / `linux-release-rpm` |
+| Linux bundles | `make linux-release` (AppImage + deb + rpm + pacman — every bundle type Tauri supports on Linux), or `make linux-release-appimage` / `linux-release-deb` / `linux-release-rpm` / `linux-release-pacman` |
 | Clean build output | `make clean-build` (keeps `node_modules`), `make clean` (also removes it) |
 
 Notes:
@@ -621,7 +621,7 @@ pnpm test:e2e
 
 ### Linux release bundles
 
-- `make linux-release` builds the AppImage, deb and rpm in one go;
+- `make linux-release` builds the AppImage, deb, rpm and pacman bundles in one go;
   `make linux-release-appimage`, `linux-release-deb` and `linux-release-rpm`
   build a single bundle. All of
   them run `cargo tauri build --bundles …` inside the `ereader` container.
@@ -641,8 +641,9 @@ pnpm test:e2e
 - `make release-create` tags the current commit as `v<version>`, pushes the
   tag and creates the GitHub release with generated notes (idempotent: an
   existing release is left alone).
-- `make release-upload` uploads the bundles (AppImage, deb, rpm) and the
-  Android APK if it was built, with `--clobber`.
+- `make release-upload` uploads the bundles (AppImage, deb, rpm, pacman) and,
+  when present, the Android APKs (the universal one plus one per ABI) and the
+  AAB, with `--clobber`.
 - `make release` does both. `make release-tag` only creates and pushes the
   tag; `make version` prints the parsed version.
 - Requires the GitHub CLI (`gh`) with a logged-in account and push rights on
