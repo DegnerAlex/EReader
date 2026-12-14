@@ -86,9 +86,9 @@ RELEASE_ASSETS := ereader/src-tauri/target/release/bundle/appimage/ereader_$(VER
                   ereader/src-tauri/target/release/bundle/deb/ereader_$(VERSION)_amd64.deb \
                   ereader/src-tauri/target/release/bundle/rpm/ereader-$(VERSION)-1.x86_64.rpm \
                   $(wildcard ereader/src-tauri/target/release/bundle/pacman/*.tar.*)
-# optional Android artifacts from `make android-release`: every release APK
-# the build produced (the universal one plus one per ABI) and the AAB (App
-# Bundle) for the Google Play upload
+# optional Android artifacts from `make android-release`: the universal APK
+# (all four ABIs packed inside — the build does not split per ABI) and the
+# AAB (App Bundle) for the Google Play upload
 RELEASE_APKS := $(sort $(wildcard ereader/src-tauri/gen/android/app/build/outputs/apk/*/release/app-*-release.apk))
 RELEASE_AABS := $(wildcard ereader/src-tauri/gen/android/app/build/outputs/bundle/*/release/*.aab)
 

@@ -642,8 +642,8 @@ pnpm test:e2e
   tag and creates the GitHub release with generated notes (idempotent: an
   existing release is left alone).
 - `make release-upload` uploads the bundles (AppImage, deb, rpm, pacman) and,
-  when present, the Android APKs (the universal one plus one per ABI) and the
-  AAB, with `--clobber`.
+  when present, the Android universal APK (all four ABIs packed inside — the
+  build does not split per ABI) and the AAB, with `--clobber`.
 - `make release` does both. `make release-tag` only creates and pushes the
   tag; `make version` prints the parsed version.
 - Requires the GitHub CLI (`gh`) with a logged-in account and push rights on
