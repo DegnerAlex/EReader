@@ -90,7 +90,7 @@ RELEASE_ASSETS := ereader/src-tauri/target/release/bundle/appimage/ereader_$(VER
 # (all four ABIs packed inside — the build does not split per ABI) and the
 # AAB (App Bundle) for the Google Play upload
 RELEASE_APKS := $(sort $(wildcard ereader/src-tauri/gen/android/app/build/outputs/apk/*/release/app-*-release.apk))
-RELEASE_AABS := $(wildcard ereader/src-tauri/gen/android/app/build/outputs/bundle/*/release/*.aab)
+RELEASE_AABS := $(wildcard ereader/src-tauri/gen/android/app/build/outputs/bundle/*/*.aab)
 
 .PHONY: android-init android-release linux-release \
 	clean clean-build clean-bundles docker-clean \
