@@ -270,7 +270,9 @@ impl LlmAction {
         match self {
             Self::Explain => format!(
                 "Explain what the following passage from a book means. \
-                 Write the explanation in {lang}. Keep it to 2-4 sentences."
+                 Write the explanation in {lang}. Keep it to 2-4 sentences. \
+                 Output only the explanation itself: no headings, no markdown \
+                 formatting and no translation section."
             ),
             Self::Translate => format!(
                 "Translate the input text into {lang}. \
@@ -281,7 +283,9 @@ impl LlmAction {
             ),
             Self::Summarize => format!(
                 "Summarize the following passage from a book. Write the \
-                 summary in {lang}. Keep it to 2-3 sentences."
+                 summary in {lang}. Keep it to 2-3 sentences. \
+                 Output only the summary itself: no headings, no markdown \
+                 formatting and no translation section."
             ),
         }
     }
@@ -1511,6 +1515,11 @@ mod tests {
         let explain = LlmAction::Explain.instruction("Russian");
         assert!(explain.contains("in Russian"));
         assert!(!explain.ends_with("Respond in Russian only."));
+        // generative actions must forbid the extra "**Translation:**" block
+        // the model likes to append after the answer
+        assert!(explain.contains("no translation section"));
+        let summarize = LlmAction::Summarize.instruction("Russian");
+        assert!(summarize.contains("no translation section"));
     }
 
     /// Translation is a near-deterministic task and runs cold so the model

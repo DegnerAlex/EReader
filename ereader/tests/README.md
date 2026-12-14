@@ -51,6 +51,7 @@ is needed for the full suite.
 | `scroll-stability.mjs` | WebKit | long fast scroll from the middle of the book: windowing never resets the position to 0 |
 | `internal-links.mjs` | WebKit | cross-section links keep their target and navigate, the namespaced ids stay unique |
 | `position-persist.mjs` | WebKit | per-book position survives close/reopen |
+| `translation-marker.mjs` | WebKit | a self-translation block appended by the model is cut off at the marker, the panel keeps the answer |
 | `refactor-check.mjs` | WebKit + Chromium | engine switch, position carry-over, arrow-key paging, TOC jump |
 
 ## Environment

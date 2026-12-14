@@ -41,6 +41,7 @@ const CASES = [
   { file: "scroll-stability.mjs", browser: "webkit" },
   { file: "internal-links.mjs", browser: "webkit" },
   { file: "position-persist.mjs", browser: "webkit" },
+  { file: "translation-marker.mjs", browser: "webkit" },
   { file: "refactor-check.mjs", browser: "webkit" },
   { file: "refactor-check.mjs", browser: "chromium" },
 ];

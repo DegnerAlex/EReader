@@ -207,8 +207,11 @@ export function stubScript({
           };
           const words = String(args.text ?? "").split(/\\s+/).filter(Boolean).slice(0, 8);
           // mimic the real backend: it streams raw tokens (leading/trailing
-          // whitespace included) and sends the trimmed text in done
-          const reply = "\\n\\n  STUB ANSWER: " + words.join(" ") + "\\n\\n";
+          // whitespace included) and sends the trimmed text in done.
+          // window.__llmStubReply lets a test override the reply once (used
+          // by the translation-marker guard test).
+          const reply = window.__llmStubReply ?? ("\\n\\n  STUB ANSWER: " + words.join(" ") + "\\n\\n");
+          window.__llmStubReply = null;
           push({ type: "status", phase: "ready" });
           for (const part of reply.split(/(?<= )/)) {
             // yield between tokens so the UI renders intermediate frames,
